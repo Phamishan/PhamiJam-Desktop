@@ -577,17 +577,14 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
       ),
     ),
     IconButton(
-      tooltip: 'Add to playlist',
       onPressed: _selected.isEmpty ? null : _addSelectedToPlaylist,
       icon: Icon(Icons.playlist_add_rounded, color: colorScheme.onSurface),
     ),
     IconButton(
-      tooltip: 'Move to another playlist',
       onPressed: _selected.isEmpty ? null : _moveSelected,
       icon: Icon(Icons.drive_file_move_outlined, color: colorScheme.onSurface),
     ),
     IconButton(
-      tooltip: 'Remove from playlist',
       onPressed: _selected.isEmpty ? null : _removeSelected,
       icon: Icon(Icons.delete_outline_rounded, color: colorScheme.error),
     ),
@@ -1248,7 +1245,6 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Edit playlist',
                       onPressed: _openEditDialog,
                       icon: Icon(
                         Icons.edit_rounded,

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:phamijam/services/artist_name.dart';
 import 'package:phamijam/models/edited_song_trim.dart';
 import 'package:phamijam/providers/edited_songs_provider.dart';
 import 'package:phamijam/services/youtube_playlist_service.dart';
@@ -188,7 +189,7 @@ class _EditSongDialogState extends State<_EditSongDialog> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             Text(
-              widget.artist,
+              cleanArtistName(widget.artist),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodyMedium,

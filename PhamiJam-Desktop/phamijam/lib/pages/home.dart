@@ -1872,7 +1872,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
 
     if (_selectedTab == 'settings') {
-      return const SettingsPage();
+      return SettingsPage(
+        onAccountDeleted: () =>
+            _performLogout(message: 'Your account was deleted.'),
+      );
     }
 
     if (_selectedTab == 'profile') {
@@ -1991,7 +1994,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     await _performLogout();
   }
 
-  Future<void> _performLogout() async {
+  Future<void> _performLogout({
+    String message = 'Logged out successfully.',
+  }) async {
     _friends.stop();
     unawaited(PresenceService.goOffline());
     try {
@@ -2023,7 +2028,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       PlaylistsPage.resetCache();
       if (!mounted) return;
       try {
-        AppFlushbar.success(context, 'Logged out successfully.');
+        AppFlushbar.success(context, message);
       } catch (_) {}
     } catch (error) {
       if (!mounted) return;
@@ -2616,7 +2621,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                         children: [
                                           if (_recentSearches.isNotEmpty)
                                             PopupMenuButton<String>(
-                                              tooltip: 'Recent searches',
+                                              tooltip: '',
                                               icon: Icon(
                                                 Icons.history_rounded,
                                                 color: colorScheme

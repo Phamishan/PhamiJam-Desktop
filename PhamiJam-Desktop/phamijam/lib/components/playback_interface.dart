@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:marquee/marquee.dart';
 import 'package:audio_video_progress_bar/audio_video_progress_bar.dart';
 import 'package:phamijam/components/playback_model.dart';
+import 'package:phamijam/services/artist_name.dart';
 
 class PlaybackInterface extends StatefulWidget {
   final Duration progress;
@@ -217,7 +218,8 @@ class _PlaybackInterfaceState extends State<PlaybackInterface> {
                     child: SizedBox(
                       width: 220,
                       child: Tooltip(
-                        message: '${widget.songName}\n${widget.artist}',
+                        message:
+                            '${widget.songName}\n${cleanArtistName(widget.artist)}',
                         waitDuration: const Duration(milliseconds: 500),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

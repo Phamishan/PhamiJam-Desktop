@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:phamijam/models/play_event.dart';
 import 'package:phamijam/services/youtube_channel_service.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/services/artist_name.dart';
 
 class _RecentArtist {
   final String channelId;
@@ -17,7 +18,9 @@ List<_RecentArtist> _distinctArtists(List<PlayEvent> events, int max) {
     final channelId = event.channelId;
     if (channelId == null || channelId.isEmpty) continue;
     if (!seen.add(channelId)) continue;
-    artists.add(_RecentArtist(channelId: channelId, name: event.artist));
+    artists.add(
+      _RecentArtist(channelId: channelId, name: cleanArtistName(event.artist)),
+    );
     if (artists.length >= max) break;
   }
   return artists;
@@ -90,9 +93,12 @@ class _RecentArtistsRowState extends State<RecentArtistsRow> {
           final artist = _artists[index];
           final channel = _channels[artist.channelId];
           return _RecentArtistCard(
-            name: channel?.name ?? artist.name,
+            name: cleanArtistName(channel?.name ?? artist.name),
             thumbnailUrl: channel?.thumbnailUrl ?? '',
-            onTap: () => widget.onOpenArtist(artist.channelId, artist.name),
+            onTap: () => widget.onOpenArtist(
+              artist.channelId,
+              cleanArtistName(artist.name),
+            ),
           );
         },
       ),

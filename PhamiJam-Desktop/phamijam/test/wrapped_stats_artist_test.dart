@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phamijam/models/play_event.dart';
+import 'package:phamijam/services/artist_name.dart';
 import 'package:phamijam/services/wrapped_stats.dart';
 
 PlayEvent _play(String id, String artist, int minute) => PlayEvent(

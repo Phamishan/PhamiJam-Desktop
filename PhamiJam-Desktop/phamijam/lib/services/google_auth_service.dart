@@ -3,12 +3,15 @@ import 'dart:convert';
 import 'package:google_sign_in_all_platforms/google_sign_in_all_platforms.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/services/secure_token_store.dart';
 import 'package:http/http.dart' as http;
 
 class GoogleAuthService {
   GoogleAuthService._();
 
   static const String _youtubeScope = 'https://www.googleapis.com/auth/youtube';
+  static const String _credentialsStoreKey = 'google_credentials';
+  static const String _legacyCredentialsKey = 'token';
 
   static final GoogleSignIn googleSignIn = GoogleSignIn(
     params: GoogleSignInParams(
@@ -20,6 +23,16 @@ class GoogleAuthService {
         'email',
         'https://www.googleapis.com/auth/youtube',
       ],
+      saveAccessToken: (credentials) =>
+          SecureTokenStore.write(_credentialsStoreKey, credentials),
+      retrieveAccessToken: () => SecureTokenStore.read(
+        _credentialsStoreKey,
+        legacyKey: _legacyCredentialsKey,
+      ),
+      deleteAccessToken: () => SecureTokenStore.delete(
+        _credentialsStoreKey,
+        legacyKey: _legacyCredentialsKey,
+      ),
     ),
   );
 

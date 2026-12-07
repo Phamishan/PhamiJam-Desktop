@@ -9,6 +9,7 @@ import 'package:phamijam/providers/friends_provider.dart';
 import 'package:phamijam/services/friend_activity_service.dart';
 import 'package:provider/provider.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/services/artist_name.dart';
 
 class FriendActivityPage extends StatefulWidget {
   const FriendActivityPage({super.key, this.onTabSelected});
@@ -71,7 +72,9 @@ class _FriendActivityPageState extends State<FriendActivityPage> {
     try {
       final cover = await _downloadImageBytes(event.thumbnailUrl);
       playback.setSongName(event.title.isEmpty ? 'Unknown song' : event.title);
-      playback.setArtist(event.artist.isEmpty ? 'Unknown artist' : event.artist);
+      playback.setArtist(
+        event.artist.isEmpty ? 'Unknown artist' : cleanArtistName(event.artist),
+      );
       playback.setArtistId(null);
       playback.setCurrentSongPath('yt:${event.videoId}');
       playback.setCoverImageBytes(cover);
@@ -133,7 +136,10 @@ class _FriendActivityPageState extends State<FriendActivityPage> {
     }
     if (_error != null) {
       return Center(
-        child: Text(_error!, style: TextStyle(color: colorScheme.onSurfaceVariant)),
+        child: Text(
+          _error!,
+          style: TextStyle(color: colorScheme.onSurfaceVariant),
+        ),
       );
     }
     final items = _items ?? const [];
@@ -219,7 +225,7 @@ class _FriendActivityTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${event.title}${event.artist.isEmpty ? '' : ' · ${event.artist}'}',
+                      '${event.title}${event.artist.isEmpty ? '' : ' · ${cleanArtistName(event.artist)}'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: colorScheme.onSurface),
@@ -238,15 +244,19 @@ class _FriendActivityTile extends StatelessWidget {
                       : Image.network(
                           event.thumbnailUrl,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) =>
-                              Container(color: colorScheme.surfaceContainerHigh),
+                          errorBuilder: (_, _, _) => Container(
+                            color: colorScheme.surfaceContainerHigh,
+                          ),
                         ),
                 ),
               ),
               const SizedBox(width: 8),
               Text(
                 relativeTime,
-                style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 11),
+                style: TextStyle(
+                  color: colorScheme.onSurfaceVariant,
+                  fontSize: 11,
+                ),
               ),
             ],
           ),

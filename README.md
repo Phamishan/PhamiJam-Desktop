@@ -162,8 +162,13 @@
   - Added filter views for Jamstats ✨
   - Added plays for songs
   - Added error handling for unavailable songs
-  - Jamstats ✨ now counts "- Topic" and "VEVO" channels as the same artist and hides those suffixes
+  - Artist names no longer show "- Topic" or "VEVO"
   - Fixed Jamstats getting stuck on loading
+- 1.3.0 - 07/12/2026
+  - Added a way to delete your account in Settings
+  - Fixed "- Topic" and "VEVO" still showing in some places
+  - Fixed shared playlist links
+  - Removed tooltips from playlist buttons
 
 ## Screenshots:
 

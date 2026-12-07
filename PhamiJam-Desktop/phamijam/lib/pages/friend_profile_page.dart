@@ -12,6 +12,7 @@ import 'package:phamijam/widgets/profile.dart';
 import 'package:phamijam/widgets/profile_grid/profile_grid_view.dart';
 import 'package:provider/provider.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/services/artist_name.dart';
 
 class FriendProfilePage extends StatelessWidget {
   const FriendProfilePage({super.key, required this.uid, this.onTabSelected});
@@ -131,7 +132,9 @@ class _FriendHeader extends StatelessWidget {
             if (isActivelyPlaying) {
               final track = nowPlaying.currentTrack!;
               final song = (track['songName'] as String?) ?? '';
-              final artist = (track['artistName'] as String?) ?? '';
+              final artist = cleanArtistName(
+                (track['artistName'] as String?) ?? '',
+              );
               statusText = song.isEmpty
                   ? 'Listening to music'
                   : 'Listening to $song${artist.isEmpty ? '' : ' · $artist'}';

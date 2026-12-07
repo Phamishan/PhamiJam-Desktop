@@ -28,7 +28,9 @@ jobs:
       - name: Restore .env
         shell: pwsh
         run: |
-          [System.IO.File]::WriteAllBytes(".env", [System.Convert]::FromBase64String("${{ secrets.PHAMIJAM_ENV_FILE_B64 }}"))
+          $env_text = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String("${{ secrets.PHAMIJAM_ENV_FILE_B64 }}"))
+          $kept = $env_text -split "`r?`n" | Where-Object { $_ -notmatch '^\s*USERPROFILE\s*=' }
+          [System.IO.File]::WriteAllText(".env", ($kept -join "`n"))
 
       - name: Restore firebase_options.dart
         shell: pwsh

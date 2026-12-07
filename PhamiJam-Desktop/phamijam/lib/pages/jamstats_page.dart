@@ -957,7 +957,7 @@ class _SummarySlide extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         Text(
-          forShare ? 'phamijam ✨' : 'Save it with the button up top ✨',
+          forShare ? 'PhamiJam ✨' : 'Save it with the button up top ✨',
           style: _kicker(context),
         ),
       ],

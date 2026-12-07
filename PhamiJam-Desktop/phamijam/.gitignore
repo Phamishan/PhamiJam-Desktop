@@ -48,3 +48,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Built installer: CI builds one for every release, and it contains the .env
+/installers/*.exe

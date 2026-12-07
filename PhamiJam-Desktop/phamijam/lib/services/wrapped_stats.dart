@@ -1,17 +1,5 @@
 import 'package:phamijam/models/play_event.dart';
-
-String cleanArtistName(String raw) {
-  var name = raw.trim();
-  final cleaned = name
-      .replaceFirst(RegExp(r'\s*[-–—]\s*topic$', caseSensitive: false), '')
-      .replaceFirst(RegExp(r'\s*vevo$', caseSensitive: false), '')
-      .trim();
-  if (cleaned.isNotEmpty) name = cleaned;
-  return name;
-}
-
-String _artistKey(String raw) =>
-    cleanArtistName(raw).toLowerCase().replaceAll(RegExp(r'[\s\-_.]+'), '');
+import 'package:phamijam/services/artist_name.dart';
 
 class WrappedEntry {
   final String name;
@@ -102,7 +90,7 @@ class WrappedStats {
       totalMs += event.listenedMs;
       byTrack.putIfAbsent(event.videoId, () => []).add(event);
       if (event.artist.isNotEmpty) {
-        final key = _artistKey(event.artist);
+        final key = artistKey(event.artist);
         byArtist.putIfAbsent(key, () => []).add(event);
         final spellings = artistSpellings.putIfAbsent(key, () => {});
         final clean = cleanArtistName(event.artist);

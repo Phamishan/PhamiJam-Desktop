@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:phamijam/models/play_event.dart';
 import 'package:phamijam/widgets/scrim_icon_button.dart';
+import 'package:phamijam/services/artist_name.dart';
 
 class RecentTrackCard extends StatefulWidget {
   final PlayEvent event;
@@ -188,11 +189,14 @@ class _RecentTrackCardState extends State<RecentTrackCard> {
                 widget.event.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: activeColor, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  color: activeColor,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               const SizedBox(height: 2),
               Text(
-                widget.event.artist,
+                cleanArtistName(widget.event.artist),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: colorScheme.onSurfaceVariant),

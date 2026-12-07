@@ -18,6 +18,7 @@ import 'package:provider/provider.dart';
 import 'package:ytmusicapi_dart/enums.dart';
 import 'package:ytmusicapi_dart/ytmusicapi_dart.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/services/artist_name.dart';
 
 String _formatDurationSeconds(int seconds) {
   final minutes = seconds ~/ 60;
@@ -389,12 +390,12 @@ class _MusicSearchResultsPageState extends State<MusicSearchResultsPage> {
     if (artists is List && artists.isNotEmpty) {
       final firstArtist = artists.first;
       if (firstArtist is Map) {
-        final name = _readString(firstArtist['name']);
+        final name = cleanArtistName(_readString(firstArtist['name']));
         if (name.isNotEmpty) return name;
       }
     }
 
-    return _readString(item['artist'], 'Unknown artist');
+    return cleanArtistName(_readString(item['artist'], 'Unknown artist'));
   }
 
   String? _songArtistId(Map<String, dynamic> item) {
@@ -605,9 +606,8 @@ class _MusicSearchResultsPageState extends State<MusicSearchResultsPage> {
 
   Widget _buildArtistTile(Map<String, dynamic> item) {
     final colorScheme = Theme.of(context).colorScheme;
-    final title = _readString(
-      item['artist'],
-      _readString(item['title'], 'Artist'),
+    final title = cleanArtistName(
+      _readString(item['artist'], _readString(item['title'], 'Artist')),
     );
     final browseId = _readString(item['browseId']);
     final thumbnailUrl = _thumbnailUrl(item);
@@ -923,11 +923,11 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
     if (artists is List && artists.isNotEmpty) {
       final first = artists.first;
       if (first is Map) {
-        final name = _readString(first['name']);
+        final name = cleanArtistName(_readString(first['name']));
         if (name.isNotEmpty) return name;
       }
     }
-    return widget.artistName;
+    return cleanArtistName(widget.artistName);
   }
 
   String _albumTitleFromSong(Map<String, dynamic> item) {
@@ -1149,7 +1149,9 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
                   ),
                 ),
                 Text(
-                  _readString(data.artist['name'], widget.artistName),
+                  cleanArtistName(
+                    _readString(data.artist['name'], widget.artistName),
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1383,8 +1385,10 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
     final title = _readString(item['title'], 'Album');
     final artists = item['artists'];
     final artistName = (artists is List && artists.isNotEmpty)
-        ? _readString((artists.first as Map?)?['name'], widget.artistName)
-        : _readString(item['artist'], widget.artistName);
+        ? cleanArtistName(
+            _readString((artists.first as Map?)?['name'], widget.artistName),
+          )
+        : cleanArtistName(_readString(item['artist'], widget.artistName));
     final browseId = _readString(item['browseId']);
     final thumbnailUrl = _thumbnailUrl(item);
     final year = _readString(item['year']);
@@ -1523,7 +1527,9 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
                   ),
                   Expanded(
                     child: Text(
-                      _readString(data.artist['name'], widget.artistName),
+                      cleanArtistName(
+                        _readString(data.artist['name'], widget.artistName),
+                      ),
                       style: TextStyle(
                         color: colorScheme.onSurface,
                         fontSize: 24,
@@ -1642,11 +1648,11 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
     if (artists is List && artists.isNotEmpty) {
       final first = artists.first;
       if (first is Map) {
-        final name = _readString(first['name']);
+        final name = cleanArtistName(_readString(first['name']));
         if (name.isNotEmpty) return name;
       }
     }
-    return widget.artistName;
+    return cleanArtistName(widget.artistName);
   }
 
   String _artistIdFromTrack(Map<String, dynamic> item) {
@@ -2709,7 +2715,9 @@ class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
                   ),
                   Expanded(
                     child: Text(
-                      (channel?['name'] as String?) ?? widget.channelName,
+                      cleanArtistName(
+                        (channel?['name'] as String?) ?? widget.channelName,
+                      ),
                       style: TextStyle(
                         color: colorScheme.onSurface,
                         fontSize: 24,

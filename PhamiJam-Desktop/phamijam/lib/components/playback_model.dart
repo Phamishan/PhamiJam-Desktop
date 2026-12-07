@@ -23,6 +23,7 @@ import 'package:phamijam/services/skip_tracking_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytmusicapi_dart/ytmusicapi_dart.dart';
 import 'package:phamijam/services/unavailable_songs_service.dart';
+import 'package:phamijam/services/artist_name.dart';
 
 enum PlaybackEngine { local, youtube }
 
@@ -126,7 +127,9 @@ class PlaybackModel extends ChangeNotifier {
   Duration? _trimStart;
   Duration? _trimEnd;
 
-  String artistName = 'Unknown Artist';
+  String _artistName = 'Unknown Artist';
+  String get artistName => _artistName;
+  set artistName(String value) => _artistName = cleanArtistName(value);
   String? currentArtistId;
   String songName = 'Unknown Song';
   String? currentSongPath;

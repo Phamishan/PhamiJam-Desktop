@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:phamijam/components/app_flushbar.dart';
@@ -10,8 +11,14 @@ class ShareLinkService {
   static Uri buildSongUrl(String videoId) =>
       Uri.https(shareBaseHost, '/s/$videoId');
 
-  static Uri buildPlaylistUrl(String playlistId) =>
-      Uri.https(shareBaseHost, '/p/$playlistId');
+  static Uri buildPlaylistUrl(String playlistId) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    return Uri.https(
+      shareBaseHost,
+      '/p/$playlistId',
+      (uid == null || uid.isEmpty) ? null : {'c': uid},
+    );
+  }
 
   static Uri buildProfileUrl(String uid, {String? username}) => Uri.https(
     shareBaseHost,

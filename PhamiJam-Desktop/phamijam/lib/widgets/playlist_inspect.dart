@@ -1280,7 +1280,6 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Add to playlist',
                     onPressed: _selectedVideoIds.isEmpty
                         ? null
                         : _addSelectedToPlaylist,
@@ -1291,7 +1290,6 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
                   ),
                   if (_isOwnedByUser && _hasRealPlaylistId) ...[
                     IconButton(
-                      tooltip: 'Move to another playlist',
                       onPressed: _selectedVideoIds.isEmpty
                           ? null
                           : _moveSelected,
@@ -1301,7 +1299,6 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Remove from playlist',
                       onPressed: _selectedVideoIds.isEmpty
                           ? null
                           : _removeSelected,

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:phamijam/services/secure_token_store.dart';
 
 const String _logTag = 'GoogleDriveAuthService';
 
@@ -15,15 +17,30 @@ class GoogleDriveAuthService {
   static const String redirectUri =
       'https://phamijam-share.phamishan.workers.dev/drive-oauth-callback';
 
-  static const String _prefsRefreshTokenKey = 'phamijam.drive_refresh_token';
+  static const String _refreshTokenStoreKey = 'drive_refresh_token';
+  static const String _legacyRefreshTokenKey = 'phamijam.drive_refresh_token';
 
   static String? _accessToken;
   static String? _refreshToken;
   static DateTime? _expiresAt;
+  static String? _pendingCodeVerifier;
 
   static String? get accessToken => _accessToken;
 
+  static String _generateCodeVerifier() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(64, (_) => random.nextInt(256));
+    return base64UrlEncode(bytes).replaceAll('=', '');
+  }
+
+  static String _codeChallengeFromVerifier(String verifier) {
+    final digest = sha256.convert(utf8.encode(verifier));
+    return base64UrlEncode(digest.bytes).replaceAll('=', '');
+  }
+
   static Uri buildAuthorizationUrl() {
+    final verifier = _generateCodeVerifier();
+    _pendingCodeVerifier = verifier;
     return Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
       'client_id': dotenv.env['DRIVE_CLIENT_ID'] ?? '',
       'redirect_uri': redirectUri,
@@ -31,6 +48,8 @@ class GoogleDriveAuthService {
       'scope': 'openid profile email $driveScope',
       'access_type': 'offline',
       'prompt': 'consent',
+      'code_challenge': _codeChallengeFromVerifier(verifier),
+      'code_challenge_method': 'S256',
     });
   }
 
@@ -44,7 +63,9 @@ class GoogleDriveAuthService {
 
   static Future<bool> exchangeCodeForTokens(String code) async {
     final clientId = dotenv.env['DRIVE_CLIENT_ID'];
-    if (clientId == null || clientId.isEmpty) return false;
+    final verifier = _pendingCodeVerifier;
+    if (clientId == null || clientId.isEmpty || verifier == null) return false;
+    _pendingCodeVerifier = null;
 
     final response = await http.post(
       Uri.parse('https://oauth2.googleapis.com/token'),
@@ -56,6 +77,7 @@ class GoogleDriveAuthService {
         'grant_type': 'authorization_code',
         'code': code,
         'redirect_uri': redirectUri,
+        'code_verifier': verifier,
       },
     );
 
@@ -120,15 +142,13 @@ class GoogleDriveAuthService {
     return true;
   }
 
-  static Future<String?> _loadStoredRefreshToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_prefsRefreshTokenKey);
-  }
+  static Future<String?> _loadStoredRefreshToken() => SecureTokenStore.read(
+    _refreshTokenStoreKey,
+    legacyKey: _legacyRefreshTokenKey,
+  );
 
-  static Future<void> _storeRefreshToken(String token) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefsRefreshTokenKey, token);
-  }
+  static Future<void> _storeRefreshToken(String token) =>
+      SecureTokenStore.write(_refreshTokenStoreKey, token);
 
   static Future<String?>? _pendingEnsure;
 
@@ -150,7 +170,10 @@ class GoogleDriveAuthService {
     _accessToken = null;
     _refreshToken = null;
     _expiresAt = null;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_prefsRefreshTokenKey);
+    _pendingCodeVerifier = null;
+    await SecureTokenStore.delete(
+      _refreshTokenStoreKey,
+      legacyKey: _legacyRefreshTokenKey,
+    );
   }
 }

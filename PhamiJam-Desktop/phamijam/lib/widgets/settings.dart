@@ -10,9 +10,11 @@ import 'package:phamijam/components/changelog_dialog.dart';
 import 'package:phamijam/components/manage_playlist_visibility_dialog.dart';
 import 'package:phamijam/models/app_update_info.dart';
 import 'package:phamijam/pages/connect_drive_folder_page.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:phamijam/providers/edited_songs_provider.dart';
 import 'package:phamijam/providers/settings_provider.dart';
 import 'package:phamijam/providers/theme_provider.dart';
+import 'package:phamijam/services/account_deletion_service.dart';
 import 'package:phamijam/services/download_service.dart';
 import 'package:phamijam/services/drive_folder_service.dart';
 import 'package:phamijam/services/google_drive_service.dart';
@@ -56,7 +58,9 @@ Color? _parseHexColor(String input) {
 }
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  final Future<void> Function()? onAccountDeleted;
+
+  const SettingsPage({super.key, this.onAccountDeleted});
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -164,7 +168,7 @@ class _SettingsPageState extends State<SettingsPage> {
     });
     try {
       final installerPath = await UpdateService.downloadInstaller(
-        update.downloadUrl,
+        update,
         onProgress: (progress) {
           if (!mounted) return;
           setState(() => _downloadProgress = progress);
@@ -1410,7 +1414,115 @@ class _SettingsPageState extends State<SettingsPage> {
         _buildVersionInfoCard(),
         const SizedBox(height: 10),
         _buildSubmitLogCard(),
+        const SizedBox(height: 10),
+        _buildDeleteAccountCard(),
       ],
+    );
+  }
+
+  bool _deletingAccount = false;
+
+  Future<void> _confirmAndDeleteAccount() async {
+    Log.i('settings', 'delete account pressed');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete your account?'),
+        content: const Text(
+          'This permanently deletes your PhamiJam account: your profile and '
+          'username, listening history and Jamstats, PhamiJam playlists, '
+          "friends and settings. It can't be undone.\n\n"
+          'Your YouTube playlists and Google Drive files stay in your Google '
+          'account.\n\n'
+          "You'll be asked to sign in with Google once more to confirm.",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(dialogContext).colorScheme.error,
+            ),
+            child: const Text('Delete account'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _deletingAccount = true);
+    try {
+      await AccountDeletionService.deleteAccount();
+    } on AccountDeletionCancelled {
+      Log.i('account', 'account deletion cancelled at sign-in');
+      if (mounted) setState(() => _deletingAccount = false);
+      return;
+    } catch (error) {
+      Log.e('account', 'account deletion failed', error);
+      if (!mounted) return;
+      setState(() => _deletingAccount = false);
+      final message =
+          error is FirebaseAuthException && error.code == 'user-mismatch'
+          ? 'That was a different Google account. Sign in with the account '
+                'you want to delete.'
+          : "Couldn't delete your account: $error";
+      AppFlushbar.error(context, message);
+      return;
+    }
+    await widget.onAccountDeleted?.call();
+  }
+
+  Widget _buildDeleteAccountCard() {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: _deletingAccount ? null : _confirmAndDeleteAccount,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Row(
+              children: [
+                Icon(Icons.delete_forever_rounded, color: colorScheme.error),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _deletingAccount
+                            ? 'Deleting account...'
+                            : 'Delete account',
+                        style: TextStyle(
+                          color: colorScheme.error,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Permanently delete your PhamiJam account and data',
+                        style: TextStyle(color: colorScheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: colorScheme.onSurface),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
