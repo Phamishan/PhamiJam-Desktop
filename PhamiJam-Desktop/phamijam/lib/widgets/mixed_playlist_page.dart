@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:phamijam/widgets/loading_skeletons.dart';
+import 'package:phamijam/widgets/motion.dart';
 import 'dart:math';
 import 'dart:io';
 import 'dart:typed_data';
@@ -26,6 +28,7 @@ import 'package:phamijam/services/playlist_sort_prefs.dart';
 import 'package:provider/provider.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/unavailable_songs_service.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 enum _MixedSort { custom, titleAz, artistAz, durationShort, durationLong }
 
@@ -1061,7 +1064,7 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
               thumbnailUrl.isNotEmpty
                   ? ClipRRect(
                       borderRadius: BorderRadius.circular(6),
-                      child: Image.network(
+                      child: CachedImage.network(
                         thumbnailUrl,
                         width: 56,
                         height: 56,
@@ -1117,14 +1120,17 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
                 if (isYoutube)
                   IconButton(
                     onPressed: () => likedSongs.toggleLike(_songMap(track)),
-                    icon: Icon(
-                      isLiked
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      color: isLiked
-                          ? colorScheme.onSurface
-                          : colorScheme.onSurfaceVariant,
-                      size: 18,
+                    icon: PopOnChange(
+                      trigger: isLiked,
+                      child: Icon(
+                        isLiked
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        color: isLiked
+                            ? colorScheme.onSurface
+                            : colorScheme.onSurfaceVariant,
+                        size: 18,
+                      ),
                     ),
                     splashRadius: 18,
                   ),
@@ -1191,7 +1197,13 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      return const TrackListSkeleton(
+        count: 10,
+        scrollable: true,
+        padding: EdgeInsets.all(16),
+      );
+    }
     if (_missing) {
       return Center(
         child: Column(

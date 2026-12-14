@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:phamijam/widgets/keyboard_shortcuts.dart';
 import 'package:phamijam/components/app_flushbar.dart';
 import 'package:phamijam/components/changelog_dialog.dart';
 import 'package:phamijam/components/manage_playlist_visibility_dialog.dart';
@@ -257,6 +258,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 10),
           _buildAccentColorPicker(colorScheme),
+          const SizedBox(height: 16),
+          _buildArtworkColorsCard(),
         ],
       ),
     );
@@ -506,6 +509,54 @@ class _SettingsPageState extends State<SettingsPage> {
               Switch(
                 value: settings.suggestRemovingSkippedSongs,
                 onChanged: settings.setSuggestRemovingSkippedSongs,
+                activeThumbColor: colorScheme.onPrimary,
+                inactiveThumbColor: colorScheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildArtworkColorsCard() {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Consumer<SettingsProvider>(
+      builder: (context, settings, _) {
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.palette_rounded, color: colorScheme.onSurface),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Colors from album art',
+                      style: TextStyle(
+                        color: colorScheme.onSurface,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'The player bar takes its colors from the song’s cover',
+                      style: TextStyle(color: colorScheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: settings.artworkColors,
+                onChanged: settings.setArtworkColors,
                 activeThumbColor: colorScheme.onPrimary,
                 inactiveThumbColor: colorScheme.onSurfaceVariant,
               ),
@@ -1220,6 +1271,55 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Widget _buildKeyboardShortcutsCard() {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => showKeyboardShortcutsDialog(context),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Row(
+              children: [
+                Icon(Icons.keyboard_rounded, color: colorScheme.onSurface),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Keyboard shortcuts',
+                        style: TextStyle(
+                          color: colorScheme.onSurface,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'See every shortcut. Press Ctrl + / anywhere to open it.',
+                        style: TextStyle(color: colorScheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: colorScheme.onSurface),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildSubmitLogCard() {
     final colorScheme = Theme.of(context).colorScheme;
     return Container(
@@ -1398,6 +1498,8 @@ class _SettingsPageState extends State<SettingsPage> {
         _buildAutoplayCard(),
         const SizedBox(height: 10),
         _buildCrossfadeCard(),
+        const SizedBox(height: 10),
+        _buildKeyboardShortcutsCard(),
         const SizedBox(height: 10),
         _buildDiscordRichPresenceCard(),
         const SizedBox(height: 10),

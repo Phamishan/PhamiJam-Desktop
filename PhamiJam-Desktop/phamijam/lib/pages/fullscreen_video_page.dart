@@ -42,6 +42,16 @@ class _FullscreenVideoPageState extends State<FullscreenVideoPage> {
         .catchError((_) {});
   }
 
+  List<int> _menuHeights() {
+    final byLabel = <String, int>{};
+    for (final height in _availableHeights) {
+      final label = qualityLabel(height);
+      final current = byLabel[label];
+      if (current == null || height > current) byLabel[label] = height;
+    }
+    return byLabel.values.toList()..sort((a, b) => b.compareTo(a));
+  }
+
   Widget _buildQualityButton(PlaybackModel playback) {
     final selected = playback.preferredVideoHeight;
     return PopupMenuButton<int>(
@@ -58,11 +68,13 @@ class _FullscreenVideoPageState extends State<FullscreenVideoPage> {
           checked: selected == null,
           child: const Text('Auto'),
         ),
-        for (final height in _availableHeights)
+        for (final height in _menuHeights())
           CheckedPopupMenuItem<int>(
             value: height,
-            checked: selected == height,
-            child: Text('${height}p'),
+            checked:
+                selected != null &&
+                qualityLabel(selected) == qualityLabel(height),
+            child: Text(qualityLabel(height)),
           ),
       ],
       child: Material(
@@ -268,117 +280,136 @@ class _FullscreenVideoPageState extends State<FullscreenVideoPage> {
                             ),
                           ),
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(8, 0, 16, 12),
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                             child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                IconButton(
-                                  onPressed: () {
-                                    _keepAlive();
-                                    playback.toggleShuffle();
-                                  },
-                                  icon: Icon(
-                                    Icons.shuffle_rounded,
-                                    color: playback.isShuffled
-                                        ? Colors.white
-                                        : Colors.white54,
-                                  ),
-                                ),
-                                IconButton(
-                                  onPressed: () {
-                                    _keepAlive();
-                                    playback.playPrevious();
-                                  },
-                                  iconSize: 34,
-                                  icon: const Icon(
-                                    Icons.skip_previous_rounded,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                GestureDetector(
-                                  onTap: () {
-                                    _keepAlive();
-                                    playback.togglePlayPause();
-                                  },
-                                  child: Container(
-                                    width: 56,
-                                    height: 56,
-                                    decoration: const BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: Colors.white,
-                                    ),
-                                    child: Icon(
-                                      playback.isPlaying
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
-                                      color: Colors.black,
-                                      size: 30,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                IconButton(
-                                  onPressed: () {
-                                    _keepAlive();
-                                    playback.playNext();
-                                  },
-                                  iconSize: 34,
-                                  icon: const Icon(
-                                    Icons.skip_next_rounded,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                IconButton(
-                                  onPressed: () {
-                                    _keepAlive();
-                                    playback.cycleRepeatMode();
-                                  },
-                                  icon: Icon(
-                                    playback.repeatMode == PlayerRepeatMode.one
-                                        ? Icons.repeat_one_rounded
-                                        : Icons.repeat_rounded,
-                                    color:
-                                        playback.repeatMode ==
-                                            PlayerRepeatMode.off
-                                        ? Colors.white54
-                                        : Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(width: 20),
-                                IconButton(
-                                  onPressed: () {
-                                    _keepAlive();
-                                    _toggleMute(playback);
-                                  },
-                                  icon: Icon(
-                                    playback.currentSliderValue <= 0
-                                        ? Icons.volume_off_rounded
-                                        : playback.currentSliderValue < 50
-                                        ? Icons.volume_down_rounded
-                                        : Icons.volume_up_rounded,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: 110,
-                                  child: SliderTheme(
-                                    data: SliderTheme.of(context).copyWith(
-                                      activeTrackColor: Colors.white,
-                                      inactiveTrackColor: Colors.white
-                                          .withValues(alpha: 0.3),
-                                      thumbColor: Colors.white,
-                                      trackHeight: 3,
-                                    ),
-                                    child: Slider(
-                                      value: playback.currentSliderValue
-                                          .clamp(0, 100)
-                                          .toDouble(),
-                                      max: 100,
-                                      onChanged: (value) {
+                                const Spacer(),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      onPressed: () {
                                         _keepAlive();
-                                        playback.applyVolume(value);
+                                        playback.toggleShuffle();
                                       },
+                                      icon: Icon(
+                                        Icons.shuffle_rounded,
+                                        color: playback.isShuffled
+                                            ? Colors.white
+                                            : Colors.white54,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      onPressed: () {
+                                        _keepAlive();
+                                        playback.playPrevious();
+                                      },
+                                      iconSize: 34,
+                                      icon: const Icon(
+                                        Icons.skip_previous_rounded,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    GestureDetector(
+                                      onTap: () {
+                                        _keepAlive();
+                                        playback.togglePlayPause();
+                                      },
+                                      child: Container(
+                                        width: 56,
+                                        height: 56,
+                                        decoration: const BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: Colors.white,
+                                        ),
+                                        child: Icon(
+                                          playback.isPlaying
+                                              ? Icons.pause_rounded
+                                              : Icons.play_arrow_rounded,
+                                          color: Colors.black,
+                                          size: 30,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    IconButton(
+                                      onPressed: () {
+                                        _keepAlive();
+                                        playback.playNext();
+                                      },
+                                      iconSize: 34,
+                                      icon: const Icon(
+                                        Icons.skip_next_rounded,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      onPressed: () {
+                                        _keepAlive();
+                                        playback.cycleRepeatMode();
+                                      },
+                                      icon: Icon(
+                                        playback.repeatMode ==
+                                                PlayerRepeatMode.one
+                                            ? Icons.repeat_one_rounded
+                                            : Icons.repeat_rounded,
+                                        color:
+                                            playback.repeatMode ==
+                                                PlayerRepeatMode.off
+                                            ? Colors.white54
+                                            : Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          onPressed: () {
+                                            _keepAlive();
+                                            _toggleMute(playback);
+                                          },
+                                          icon: Icon(
+                                            playback.currentSliderValue <= 0
+                                                ? Icons.volume_off_rounded
+                                                : playback.currentSliderValue <
+                                                      50
+                                                ? Icons.volume_down_rounded
+                                                : Icons.volume_up_rounded,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                        SizedBox(
+                                          width: 110,
+                                          child: SliderTheme(
+                                            data: SliderTheme.of(context)
+                                                .copyWith(
+                                                  activeTrackColor:
+                                                      Colors.white,
+                                                  inactiveTrackColor: Colors
+                                                      .white
+                                                      .withValues(alpha: 0.3),
+                                                  thumbColor: Colors.white,
+                                                  trackHeight: 3,
+                                                ),
+                                            child: Slider(
+                                              value: playback.currentSliderValue
+                                                  .clamp(0, 100)
+                                                  .toDouble(),
+                                              max: 100,
+                                              onChanged: (value) {
+                                                _keepAlive();
+                                                playback.applyVolume(value);
+                                              },
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -397,4 +428,14 @@ class _FullscreenVideoPageState extends State<FullscreenVideoPage> {
       ),
     );
   }
+}
+
+const _standardHeights = [144, 240, 360, 480, 720, 1080, 1440, 2160, 4320];
+
+String qualityLabel(int height) {
+  var best = _standardHeights.first;
+  for (final standard in _standardHeights) {
+    if ((standard - height).abs() < (best - height).abs()) best = standard;
+  }
+  return '${best}p';
 }

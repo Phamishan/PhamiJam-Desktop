@@ -7,6 +7,7 @@ import 'package:phamijam/services/mixed_playlist_service.dart';
 import 'package:phamijam/services/playlist_cover_service.dart';
 import 'package:phamijam/services/youtube_playlist_service.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 Future<void> showEditPlaylistDialog(
   BuildContext context, {
@@ -115,7 +116,7 @@ Future<void> showEditPlaylistDialog(
                                     ? Container(
                                         color: colorScheme.surfaceContainerHigh,
                                       )
-                                    : Image.network(
+                                    : CachedImage.network(
                                         thumbnailUrl,
                                         fit: BoxFit.cover,
                                         errorBuilder: (_, _, _) => Container(

@@ -14,6 +14,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/models/play_event.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 enum _JamstatsRange { week, month, year, allTime }
 
@@ -591,7 +592,7 @@ class _Thumb extends StatelessWidget {
       borderRadius: borderRadius,
       child: url.isEmpty
           ? placeholder
-          : Image.network(
+          : CachedImage.network(
               url,
               width: size,
               height: size,

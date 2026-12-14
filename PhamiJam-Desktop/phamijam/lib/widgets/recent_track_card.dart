@@ -3,6 +3,7 @@ import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:phamijam/models/play_event.dart';
 import 'package:phamijam/widgets/scrim_icon_button.dart';
 import 'package:phamijam/services/artist_name.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class RecentTrackCard extends StatefulWidget {
   final PlayEvent event;
@@ -73,7 +74,7 @@ class _RecentTrackCardState extends State<RecentTrackCard> {
                     child: AspectRatio(
                       aspectRatio: 1,
                       child: widget.event.thumbnailUrl.isNotEmpty
-                          ? Image.network(
+                          ? CachedImage.network(
                               widget.event.thumbnailUrl,
                               fit: BoxFit.cover,
                               errorBuilder: (_, _, _) => Container(

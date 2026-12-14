@@ -5,6 +5,7 @@ import 'package:phamijam/providers/friends_provider.dart';
 import 'package:phamijam/services/listening_history_service.dart';
 import 'package:phamijam/widgets/profile_grid/tiles/private_tile_placeholder.dart';
 import 'package:provider/provider.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class RecentlyPlayedTile extends StatelessWidget {
   const RecentlyPlayedTile({super.key, required this.profileUid});
@@ -79,7 +80,7 @@ class RecentlyPlayedTile extends StatelessWidget {
                                 ? ColoredBox(
                                     color: colorScheme.surfaceContainerHighest,
                                   )
-                                : Image.network(
+                                : CachedImage.network(
                                     track.thumbnailUrl,
                                     fit: BoxFit.cover,
                                     errorBuilder: (_, _, _) => ColoredBox(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:phamijam/widgets/loading_skeletons.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
@@ -18,6 +19,7 @@ import 'package:provider/provider.dart';
 import 'package:ytmusicapi_dart/ytmusicapi_dart.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/playlist_filter_prefs.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class PlaylistsPage extends StatefulWidget {
   final void Function(String, {Map<String, dynamic>? extra})? onTabSelected;
@@ -605,7 +607,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                             color: colorScheme.primary,
                           ),
                         )
-                      : Image.network(
+                      : CachedImage.network(
                           coverUrl,
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => Container(
@@ -1039,7 +1041,11 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
   Widget _buildPlaylistsContent() {
     final colorScheme = Theme.of(context).colorScheme;
     if (_isLoadingPlaylists) {
-      return const Center(child: CircularProgressIndicator());
+      return const TrackListSkeleton(
+        count: 10,
+        scrollable: true,
+        padding: EdgeInsets.all(16),
+      );
     }
 
     if (_errorMessage != null) {
@@ -1382,7 +1388,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                                           borderRadius: BorderRadius.circular(
                                             6,
                                           ),
-                                          child: Image.network(
+                                          child: CachedImage.network(
                                             thumbnailUrl,
                                             width: 56,
                                             height: 56,
@@ -1645,7 +1651,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                     )
                   : ClipRRect(
                       borderRadius: BorderRadius.circular(6),
-                      child: Image.network(
+                      child: CachedImage.network(
                         thumbnailUrl,
                         width: 56,
                         height: 56,

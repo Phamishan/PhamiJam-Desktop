@@ -4,6 +4,7 @@ import 'package:phamijam/providers/friends_provider.dart';
 import 'package:phamijam/services/liked_songs_service.dart';
 import 'package:phamijam/widgets/profile_grid/tiles/private_tile_placeholder.dart';
 import 'package:provider/provider.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class LikedSongsTile extends StatelessWidget {
   const LikedSongsTile({super.key, required this.profileUid});
@@ -65,7 +66,7 @@ class LikedSongsTile extends StatelessWidget {
                                 ? ColoredBox(
                                     color: colorScheme.surfaceContainerHighest,
                                   )
-                                : Image.network(
+                                : CachedImage.network(
                                     thumbnailUrl,
                                     fit: BoxFit.cover,
                                     errorBuilder: (_, _, _) => ColoredBox(

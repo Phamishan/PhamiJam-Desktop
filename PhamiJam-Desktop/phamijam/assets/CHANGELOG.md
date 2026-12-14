@@ -169,6 +169,15 @@
   - Fixed "- Topic" and "VEVO" still showing in some places
   - Fixed shared playlist links
   - Removed tooltips from playlist buttons
+- 1.3.1 - 14/12/2026
+  - Added a video quality setting
+  - Added "Colors from album art"
+  - Redesigned Home, artist, album and YouTube channel pages
+  - Added keyboard shortcuts
+  - Artist and album pages load faster
+  - Redesigned Shuffle and repeat buttons
+  - Fixed YouTube playback
+  - Fixed some artists not showing their popular songs
 
 ## Screenshots:
 
@@ -178,13 +187,16 @@
 ![PhamiJam - Playlist](/PhamiJam-Desktop/phamijam/assets/images/phamijam%20pr/playlist.png)
 <sup>PhamiJam - Inside a playlist with songs</sup>
 
+![PhamiJam - Keyboard shortcuts](/PhamiJam-Desktop/phamijam/assets/images/phamijam%20pr/shortcuts.png)
+<sup>PhamiJam - Keyboard shortcuts (press Ctrl + / in the app)</sup>
+
 # TODO
 
 ## redesigns
 
-- [ ] home screen redesign
-- [ ] artist page redesign
-- [ ] album page redesign
+- [x] home screen redesign
+- [x] artist page redesign
+- [x] album page redesign
 - [ ] playlist page redesign?
 
 ##### playlist stuff

@@ -3,6 +3,7 @@ import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:phamijam/components/delete_playlist_dialog.dart';
 import 'package:phamijam/components/edit_playlist_dialog.dart';
 import 'package:phamijam/services/share_link_service.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class HomePlaylistCard extends StatefulWidget {
   final Map<String, dynamic> playlist;
@@ -134,7 +135,7 @@ class _HomePlaylistCardState extends State<HomePlaylistCard> {
                     child: AspectRatio(
                       aspectRatio: 1,
                       child: thumbnailUrl.isNotEmpty
-                          ? Image.network(
+                          ? CachedImage.network(
                               thumbnailUrl,
                               fit: BoxFit.cover,
                               errorBuilder: (_, _, _) => Container(

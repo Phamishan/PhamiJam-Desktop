@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:phamijam/widgets/loading_skeletons.dart';
+import 'package:phamijam/widgets/motion.dart';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -24,6 +26,7 @@ import 'package:provider/provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/unavailable_songs_service.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class _PlaylistInspectCacheEntry {
   const _PlaylistInspectCacheEntry({
@@ -1187,7 +1190,11 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _checkAvailability());
     }
     if (_isLoadingSongs) {
-      return const Center(child: CircularProgressIndicator());
+      return const TrackListSkeleton(
+        count: 10,
+        scrollable: true,
+        padding: EdgeInsets.all(16),
+      );
     }
 
     if (_errorMessage != null) {
@@ -1672,7 +1679,7 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
                                             borderRadius: BorderRadius.circular(
                                               6,
                                             ),
-                                            child: Image.network(
+                                            child: CachedImage.network(
                                               thumbnailUrl,
                                               width: 56,
                                               height: 56,
@@ -1763,14 +1770,17 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
                                               'durationSeconds':
                                                   durationSeconds,
                                             }),
-                                      icon: Icon(
-                                        isLiked
-                                            ? Icons.favorite_rounded
-                                            : Icons.favorite_border_rounded,
-                                        color: isLiked
-                                            ? colorScheme.onSurface
-                                            : colorScheme.onSurfaceVariant,
-                                        size: 18,
+                                      icon: PopOnChange(
+                                        trigger: isLiked,
+                                        child: Icon(
+                                          isLiked
+                                              ? Icons.favorite_rounded
+                                              : Icons.favorite_border_rounded,
+                                          color: isLiked
+                                              ? colorScheme.onSurface
+                                              : colorScheme.onSurfaceVariant,
+                                          size: 18,
+                                        ),
                                       ),
                                       splashRadius: 18,
                                     ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:phamijam/widgets/loading_skeletons.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,7 @@ import 'package:phamijam/services/google_drive_service.dart';
 import 'package:phamijam/services/playlist_sort_prefs.dart';
 import 'package:provider/provider.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 enum _LikedSort {
   custom,
@@ -325,7 +327,11 @@ class _LikedPageState extends State<LikedPage> {
     final colorScheme = Theme.of(context).colorScheme;
 
     if (liked.isLoading && liked.songs.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const TrackListSkeleton(
+        count: 10,
+        scrollable: true,
+        padding: EdgeInsets.all(16),
+      );
     }
 
     if (liked.songs.isEmpty) {
@@ -496,7 +502,7 @@ class _LikedPageState extends State<LikedPage> {
                         thumbnailUrl.isNotEmpty
                             ? ClipRRect(
                                 borderRadius: BorderRadius.circular(6),
-                                child: Image.network(
+                                child: CachedImage.network(
                                   thumbnailUrl,
                                   width: 56,
                                   height: 56,

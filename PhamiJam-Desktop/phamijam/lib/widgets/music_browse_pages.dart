@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:math';
+import 'package:phamijam/widgets/loading_skeletons.dart';
+import 'package:phamijam/widgets/motion.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -19,6 +22,10 @@ import 'package:ytmusicapi_dart/enums.dart';
 import 'package:ytmusicapi_dart/ytmusicapi_dart.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/artist_name.dart';
+import 'package:phamijam/widgets/cached_image.dart';
+import 'package:phamijam/widgets/artwork_theme.dart';
+import 'package:phamijam/widgets/page_design.dart';
+import 'package:phamijam/services/listening_stats.dart';
 
 String _formatDurationSeconds(int seconds) {
   final minutes = seconds ~/ 60;
@@ -52,12 +59,16 @@ Future<void> _attachViewCounts(List<Map<String, dynamic>> items) async {
         .toSet()
         .toList();
     if (ids.isEmpty) return;
-    final counts = await YoutubePlaylistService.fetchVideoViewCounts(
+    final stats = await YoutubePlaylistService.fetchVideoStats(
       ids,
     ).timeout(const Duration(seconds: 8));
     for (final item in items) {
-      final views = counts[(item['videoId'] ?? '').toString()];
-      if (views != null) item['viewCount'] = views;
+      final stat = stats[(item['videoId'] ?? '').toString()];
+      if (stat == null) continue;
+      if (stat.views > 0) item['viewCount'] = stat.views;
+      if (_durationLabelFromItem(item) == null && stat.durationSeconds > 0) {
+        item['duration_seconds'] = stat.durationSeconds;
+      }
     }
   } catch (error) {
     Log.w('browse', 'loading play counts failed', error);
@@ -494,7 +505,7 @@ class _MusicSearchResultsPageState extends State<MusicSearchResultsPage> {
                 ? Icon(Icons.music_note_rounded, color: colorScheme.onSurface)
                 : ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.network(
+                    child: CachedImage.network(
                       thumbnailUrl,
                       width: 54,
                       height: 54,
@@ -577,12 +588,15 @@ class _MusicSearchResultsPageState extends State<MusicSearchResultsPage> {
                           'thumbnailUrl': thumbnailUrl,
                           'artistId': artistId,
                         }),
-                    icon: Icon(
-                      isLiked
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      color: colorScheme.onSurface,
-                      size: 20,
+                    icon: PopOnChange(
+                      trigger: isLiked,
+                      child: Icon(
+                        isLiked
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        color: colorScheme.onSurface,
+                        size: 20,
+                      ),
                     ),
                     splashRadius: 18,
                   ),
@@ -620,7 +634,7 @@ class _MusicSearchResultsPageState extends State<MusicSearchResultsPage> {
             ? Icon(Icons.person_rounded, color: colorScheme.onSurface)
             : ClipRRect(
                 borderRadius: BorderRadius.circular(8),
-                child: Image.network(
+                child: CachedImage.network(
                   thumbnailUrl,
                   width: 54,
                   height: 54,
@@ -673,7 +687,7 @@ class _MusicSearchResultsPageState extends State<MusicSearchResultsPage> {
             ? Icon(Icons.album_rounded, color: colorScheme.onSurface)
             : ClipRRect(
                 borderRadius: BorderRadius.circular(8),
-                child: Image.network(
+                child: CachedImage.network(
                   thumbnailUrl,
                   width: 54,
                   height: 54,
@@ -756,7 +770,11 @@ class _MusicSearchResultsPageState extends State<MusicSearchResultsPage> {
         final query = widget.query.trim();
 
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const TrackListSkeleton(
+            count: 10,
+            scrollable: true,
+            padding: EdgeInsets.all(16),
+          );
         }
 
         if (snapshot.hasError) {
@@ -863,18 +881,29 @@ class ArtistDetailsPage extends StatefulWidget {
 
 class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
   late Future<_ArtistDetailsData> _loadFuture;
+  late Future<int> _yourPlays;
+  bool _showAllSongs = false;
+  static const int _popularCount = 5;
 
   @override
   void initState() {
     super.initState();
     _loadFuture = _loadArtist();
+    _yourPlays = _loadYourPlays();
   }
+
+  Future<int> _loadYourPlays() => ListeningStats.artistPlaysThisYear(
+    artistName: widget.artistName,
+    channelId: widget.artistId,
+  ).catchError((Object _) => 0);
 
   @override
   void didUpdateWidget(covariant ArtistDetailsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.artistId != widget.artistId) {
       _loadFuture = _loadArtist();
+      _yourPlays = _loadYourPlays();
+      _showAllSongs = false;
     }
   }
 
@@ -966,50 +995,45 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
       await ytmusic.getArtist(widget.artistId),
     );
 
-    final songs = _asMapList(artist['songs']?['results']);
+    var songs = _asMapList(artist['songs']?['results']);
+    final mainId = _readString(artist['channelId']);
+    if (songs.isEmpty && mainId.isNotEmpty && mainId != widget.artistId) {
+      try {
+        final main = Map<String, dynamic>.from(await ytmusic.getArtist(mainId));
+        songs = _asMapList(main['songs']?['results']);
+        Log.i('browse', 'artist ${widget.artistId}: songs taken from $mainId');
+      } catch (error) {
+        Log.w('browse', 'loading songs from the main channel failed', error);
+      }
+    }
     final playCounts = _attachViewCounts(songs);
-    final albumsSection = artist['albums'];
-    final singlesSection = artist['singles'];
-    final albums = <Map<String, dynamic>>[];
-    final singles = <Map<String, dynamic>>[];
-
-    if (albumsSection is Map) {
-      final browseId = _readString(albumsSection['browseId']);
-      final params = _readString(albumsSection['params']);
-      if (browseId.isNotEmpty && params.isNotEmpty) {
+    Future<List<Map<String, dynamic>>> releases(dynamic section) async {
+      if (section is! Map) return const [];
+      final shown = _asMapList(section['results']);
+      final browseId = _readString(section['browseId']);
+      final params = _readString(section['params']);
+      if (browseId.isEmpty || params.isEmpty) return shown;
+      try {
         final results = await ytmusic.getArtistAlbums(
           browseId,
           params,
           limit: 12,
         );
-        albums.addAll(
-          results.whereType<Map>().map(
-            (item) => Map<String, dynamic>.from(item),
-          ),
-        );
-      } else {
-        albums.addAll(_asMapList(albumsSection['results']));
+        final all = results
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        return all.isEmpty ? shown : all;
+      } catch (error) {
+        Log.w('browse', 'loading the full release list failed', error);
+        return shown;
       }
     }
 
-    if (singlesSection is Map) {
-      final browseId = _readString(singlesSection['browseId']);
-      final params = _readString(singlesSection['params']);
-      if (browseId.isNotEmpty && params.isNotEmpty) {
-        final results = await ytmusic.getArtistAlbums(
-          browseId,
-          params,
-          limit: 12,
-        );
-        singles.addAll(
-          results.whereType<Map>().map(
-            (item) => Map<String, dynamic>.from(item),
-          ),
-        );
-      } else {
-        singles.addAll(_asMapList(singlesSection['results']));
-      }
-    }
+    final (albums, singles) = await (
+      releases(artist['albums']),
+      releases(artist['singles']),
+    ).wait;
 
     await playCounts;
     final order = {for (var i = 0; i < songs.length; i++) songs[i]: i};
@@ -1069,10 +1093,12 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
 
   Widget _buildHeader(BuildContext context, _ArtistDetailsData data) {
     final colorScheme = Theme.of(context).colorScheme;
-    final description = _readString(data.artist['description']);
     final subscribers = _readString(data.artist['subscribers']);
     final views = _readString(data.artist['views']);
     final thumbnailUrl = _thumbnailUrl(data.artist);
+    final name = cleanArtistName(
+      _readString(data.artist['name'], widget.artistName),
+    );
     final playback = context.read<PlaybackModel>();
     final isThisArtistPlaying = context.select<PlaybackModel, bool>(
       (p) => p.isPlaying && _isOneOfSongs(p.currentSongPath, data.songs),
@@ -1081,161 +1107,338 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
     final repeatMode = context.select<PlaybackModel, PlayerRepeatMode>(
       (p) => p.repeatMode,
     );
+    final onHeader = colorScheme.onPrimaryContainer;
 
-    final avatar = ClipRRect(
-      borderRadius: BorderRadius.circular(999),
-      child: thumbnailUrl.isEmpty
-          ? Container(
-              width: 84,
-              height: 84,
-              color: colorScheme.onSurface.withValues(alpha: 0.12),
-              child: Icon(
-                Icons.person_rounded,
-                color: colorScheme.onSurface,
-                size: 36,
+    final avatarPlaceholder = Container(
+      color: onHeader.withValues(alpha: 0.12),
+      child: Icon(Icons.person_rounded, color: onHeader, size: 72),
+    );
+    final avatar = Container(
+      width: 180,
+      height: 180,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.35),
+            blurRadius: 30,
+            offset: const Offset(0, 14),
+          ),
+        ],
+      ),
+      child: ClipOval(
+        child: thumbnailUrl.isEmpty
+            ? avatarPlaceholder
+            : CachedImage.network(
+                thumbnailUrl,
+                fit: BoxFit.cover,
+                cacheWidth: 360,
+                cacheHeight: 360,
+                errorBuilder: (_, _, _) => avatarPlaceholder,
               ),
-            )
-          : Image.network(
-              thumbnailUrl,
-              width: 84,
-              height: 84,
-              cacheWidth: 168,
-              cacheHeight: 168,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => Container(
-                width: 84,
-                height: 84,
-                color: colorScheme.onSurface.withValues(alpha: 0.12),
-                child: Icon(
-                  Icons.person_rounded,
-                  color: colorScheme.onSurface,
-                  size: 36,
-                ),
-              ),
-            ),
+      ),
     );
     final stats = [subscribers, views].where((s) => s.isNotEmpty).join('  ·  ');
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            colorScheme.primary.withValues(alpha: 0.35),
-            colorScheme.surface,
-          ],
-        ),
-      ),
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-      child: Row(
+    return TintedHeader(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          avatar,
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'ARTIST',
-                  style: TextStyle(
-                    color: colorScheme.onSurfaceVariant,
-                    fontSize: 11,
-                    letterSpacing: 1.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  cleanArtistName(
-                    _readString(data.artist['name'], widget.artistName),
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: colorScheme.onSurface,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                if (stats.isNotEmpty)
-                  Text(
-                    stats,
-                    style: TextStyle(
-                      color: colorScheme.onSurfaceVariant,
-                      fontSize: 13,
+          IconButton.filledTonal(
+            tooltip: 'Back',
+            onPressed: widget.onBack,
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.black.withValues(alpha: 0.2),
+              foregroundColor: onHeader,
+            ),
+            icon: const Icon(Icons.arrow_back_rounded),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 28,
+            runSpacing: 16,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              avatar,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OverlineLabel(
+                      'Artist',
+                      color: onHeader.withValues(alpha: 0.8),
                     ),
-                  ),
-                if (description.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      description,
+                    const SizedBox(height: 6),
+                    Text(
+                      name,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: colorScheme.onSurfaceVariant,
-                        fontSize: 12,
+                        color: onHeader,
+                        fontSize: 56,
+                        height: 1.05,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ),
-              ],
-            ),
+                    if (stats.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        stats,
+                        style: TextStyle(
+                          color: onHeader.withValues(alpha: 0.85),
+                          fontSize: 15,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (data.songs.isNotEmpty) ...[
+                          FilledButton.icon(
+                            onPressed: () => isThisArtistPlaying
+                                ? playback.togglePlayPause()
+                                : _playSongs(data.songs, shuffle: true),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: colorScheme.primary,
+                              foregroundColor: colorScheme.onPrimary,
+                              minimumSize: const Size(0, 48),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                              ),
+                            ),
+                            icon: Icon(
+                              isThisArtistPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                            ),
+                            label: Text(isThisArtistPlaying ? 'Pause' : 'Play'),
+                          ),
+                          ShuffleButton(
+                            active: isShuffled,
+                            onTap: playback.toggleShuffle,
+                            onTinted: true,
+                          ),
+                          RepeatButton(
+                            mode: repeatMode,
+                            onTap: playback.cycleRepeatMode,
+                            onTinted: true,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        YourPlaysChip(
+                          plays: _yourPlays,
+                          label: (n) =>
+                              "You've played $name $n "
+                              "${n == 1 ? 'time' : 'times'} this year ✨",
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          if (data.songs.isNotEmpty) ...[
-            const SizedBox(width: 12),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  onPressed: playback.toggleShuffle,
-                  icon: Icon(
-                    Icons.shuffle_rounded,
-                    color: isShuffled
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Material(
-                  color: colorScheme.primary,
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => isThisArtistPlaying
-                        ? playback.togglePlayPause()
-                        : _playSongs(data.songs, shuffle: true),
-                    child: Padding(
-                      padding: const EdgeInsets.all(11),
-                      child: Icon(
-                        isThisArtistPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        color: colorScheme.onPrimary,
-                        size: 26,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                IconButton(
-                  onPressed: playback.cycleRepeatMode,
-                  icon: Icon(
-                    repeatMode == PlayerRepeatMode.one
-                        ? Icons.repeat_one_rounded
-                        : Icons.repeat_rounded,
-                    color: repeatMode == PlayerRepeatMode.off
-                        ? colorScheme.onSurfaceVariant
-                        : colorScheme.primary,
-                  ),
-                ),
-              ],
-            ),
-          ],
         ],
       ),
+    );
+  }
+
+  Map<String, dynamic>? _latestRelease(_ArtistDetailsData data) {
+    Map<String, dynamic>? best;
+    var bestYear = -1;
+    for (final item in [...data.albums, ...data.singles]) {
+      final year = int.tryParse(_readString(item['year'])) ?? 0;
+      if (year > bestYear) {
+        bestYear = year;
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  String _releaseSubtitle(Map<String, dynamic> item, _ArtistDetailsData data) {
+    final type = _readString(item['type']);
+    final kind = type.isNotEmpty
+        ? type
+        : (data.singles.contains(item) ? 'Single' : 'Album');
+    final year = _readString(item['year']);
+    return [kind, if (year.isNotEmpty) year].join(' · ');
+  }
+
+  void _openRelease(Map<String, dynamic> item) {
+    final browseId = _readString(item['browseId']);
+    if (browseId.isEmpty) return;
+    widget.onOpenAlbum(
+      browseId,
+      _readString(item['title'], 'Album'),
+      widget.artistId,
+      cleanArtistName(widget.artistName),
+    );
+  }
+
+  Widget _buildLatestReleaseCard(_ArtistDetailsData data) {
+    final item = _latestRelease(data);
+    if (item == null) return const SizedBox.shrink();
+    final colorScheme = Theme.of(context).colorScheme;
+    final cover = _thumbnailUrl(item);
+    final placeholder = Container(
+      color: colorScheme.surfaceContainerHighest,
+      child: Icon(Icons.album_rounded, color: colorScheme.onSurfaceVariant),
+    );
+    return Material(
+      color: colorScheme.surfaceContainer,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => _openRelease(item),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: 104,
+                  height: 104,
+                  child: cover.isEmpty
+                      ? placeholder
+                      : CachedImage.network(
+                          cover,
+                          fit: BoxFit.cover,
+                          cacheWidth: 208,
+                          errorBuilder: (_, _, _) => placeholder,
+                        ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    OverlineLabel('Latest release', color: colorScheme.primary),
+                    const SizedBox(height: 6),
+                    Text(
+                      _readString(item['title'], 'Album'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colorScheme.onSurface,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _releaseSubtitle(item, data),
+                      style: TextStyle(
+                        color: colorScheme.onSurfaceVariant,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAboutCard(_ArtistDetailsData data) {
+    final description = _readString(data.artist['description']);
+    if (description.isEmpty) return const SizedBox.shrink();
+    final colorScheme = Theme.of(context).colorScheme;
+    final name = cleanArtistName(
+      _readString(data.artist['name'], widget.artistName),
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'About',
+            style: TextStyle(
+              color: colorScheme.onSurface,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            description,
+            maxLines: 5,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: colorScheme.onSurfaceVariant,
+              fontSize: 14,
+              height: 1.5,
+            ),
+          ),
+          TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: Text(name),
+                content: SizedBox(
+                  width: 560,
+                  child: SingleChildScrollView(child: Text(description)),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('Close'),
+                  ),
+                ],
+              ),
+            ),
+            style: TextButton.styleFrom(padding: EdgeInsets.zero),
+            child: const Text('Read more'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPopularSection(_ArtistDetailsData data) {
+    if (data.songs.isEmpty) return const SizedBox.shrink();
+    final colorScheme = Theme.of(context).colorScheme;
+    final shown = _showAllSongs
+        ? data.songs
+        : data.songs.take(_popularCount).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SectionHeading('Popular'),
+        ...shown.map(_buildSongTile),
+        if (data.songs.length > _popularCount)
+          TextButton(
+            onPressed: () => setState(() => _showAllSongs = !_showAllSongs),
+            style: TextButton.styleFrom(
+              foregroundColor: colorScheme.onSurfaceVariant,
+            ),
+            child: Text(
+              _showAllSongs
+                  ? 'Show less'
+                  : 'Show all ${data.songs.length} songs',
+            ),
+          ),
+      ],
     );
   }
 
@@ -1270,7 +1473,7 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
               ? Icon(Icons.music_note_rounded, color: colorScheme.onSurface)
               : ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: Image.network(
+                  child: CachedImage.network(
                     thumbnailUrl,
                     width: 54,
                     height: 54,
@@ -1354,12 +1557,15 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
                         'thumbnailUrl': thumbnailUrl,
                         'artistId': artistId,
                       }),
-                  icon: Icon(
-                    isLiked
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    color: colorScheme.onSurface,
-                    size: 20,
+                  icon: PopOnChange(
+                    trigger: isLiked,
+                    child: Icon(
+                      isLiked
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      color: colorScheme.onSurface,
+                      size: 20,
+                    ),
                   ),
                   splashRadius: 18,
                 ),
@@ -1380,97 +1586,33 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
     );
   }
 
-  Widget _buildAlbumTile(Map<String, dynamic> item) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final title = _readString(item['title'], 'Album');
-    final artists = item['artists'];
-    final artistName = (artists is List && artists.isNotEmpty)
-        ? cleanArtistName(
-            _readString((artists.first as Map?)?['name'], widget.artistName),
-          )
-        : cleanArtistName(_readString(item['artist'], widget.artistName));
-    final browseId = _readString(item['browseId']);
-    final thumbnailUrl = _thumbnailUrl(item);
-    final year = _readString(item['year']);
-
-    return _buildCardShell(
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        leading: thumbnailUrl.isEmpty
-            ? Icon(Icons.album_rounded, color: colorScheme.onSurface)
-            : ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.network(
-                  thumbnailUrl,
-                  width: 54,
-                  height: 54,
-                  cacheWidth: 108,
-                  cacheHeight: 108,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) =>
-                      Icon(Icons.album_rounded, color: colorScheme.onSurface),
-                ),
-              ),
-        title: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: colorScheme.onSurface,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        subtitle: Text(
-          [artistName, if (year.isNotEmpty) year].join(' - '),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: colorScheme.onSurfaceVariant),
-        ),
-        trailing: Icon(
-          Icons.chevron_right_rounded,
-          color: colorScheme.onSurface,
-        ),
-        onTap: browseId.isEmpty
-            ? null
-            : () => widget.onOpenAlbum(
-                browseId,
-                title,
-                widget.artistId,
-                artistName,
-              ),
-      ),
+  Widget _buildAlbumCard(Map<String, dynamic> item, _ArtistDetailsData data) {
+    return CoverCard(
+      imageUrl: _thumbnailUrl(item),
+      title: _readString(item['title'], 'Album'),
+      subtitle: _releaseSubtitle(item, data),
+      onTap: _readString(item['browseId']).isEmpty
+          ? null
+          : () => _openRelease(item),
     );
   }
 
-  Widget _buildSection<T>(
+  Widget _buildReleaseGrid(
     String title,
-    List<T> items,
-    Widget Function(T) builder,
+    List<Map<String, dynamic>> items,
+    _ArtistDetailsData data,
   ) {
-    if (items.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildSectionTitle(title, items.length),
-        ...items.map(builder),
-      ],
-    );
-  }
-
-  Widget _buildSectionTitle(String title, int count) {
-    final colorScheme = Theme.of(context).colorScheme;
+    if (items.isEmpty) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.only(top: 14, bottom: 10),
-      child: Text(
-        '$title ($count)',
-        style: TextStyle(
-          color: colorScheme.onSurface,
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
-        ),
+      padding: const EdgeInsets.only(top: 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeading(title),
+          CoverGrid(
+            children: [for (final item in items) _buildAlbumCard(item, data)],
+          ),
+        ],
       ),
     );
   }
@@ -1482,7 +1624,11 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
       builder: (context, snapshot) {
         final colorScheme = Theme.of(context).colorScheme;
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const TrackListSkeleton(
+            count: 10,
+            scrollable: true,
+            padding: EdgeInsets.all(16),
+          );
         }
 
         if (snapshot.hasError) {
@@ -1511,43 +1657,53 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
           );
         }
 
+        ArtworkScope.setImageUrl(context, _thumbnailUrl(data.artist));
+        final latest = _buildLatestReleaseCard(data);
+        final about = _buildAboutCard(data);
+        final hasSide =
+            _latestRelease(data) != null ||
+            _readString(data.artist['description']).isNotEmpty;
+
         return SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: widget.onBack,
-                    icon: Icon(
-                      Icons.arrow_back_rounded,
-                      color: colorScheme.onSurface,
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      cleanArtistName(
-                        _readString(data.artist['name'], widget.artistName),
-                      ),
-                      style: TextStyle(
-                        color: colorScheme.onSurface,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
               _buildHeader(context, data),
               const SizedBox(height: 14),
               _buildSearchEngineToggle(context),
-              const SizedBox(height: 6),
-              _buildSection('Songs', data.songs, _buildSongTile),
-              _buildSection('Albums', data.albums, _buildAlbumTile),
-              _buildSection('Singles', data.singles, _buildAlbumTile),
+              const SizedBox(height: 18),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final popular = _buildPopularSection(data);
+                  final side = Column(
+                    children: [latest, const SizedBox(height: 16), about],
+                  );
+                  if (!hasSide) return popular;
+                  if (constraints.maxWidth < 900) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [side, const SizedBox(height: 24), popular],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 3, child: popular),
+                      const SizedBox(width: 24),
+                      Expanded(
+                        flex: 2,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 44),
+                          child: side,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              _buildReleaseGrid('Albums', data.albums, data),
+              _buildReleaseGrid('Singles & EPs', data.singles, data),
             ],
           ),
         );
@@ -1567,6 +1723,7 @@ class AlbumDetailsPage extends StatefulWidget {
     required this.onBack,
     required this.onPlaySong,
     required this.onOpenArtist,
+    this.onOpenAlbum,
   });
 
   final String albumId;
@@ -1577,6 +1734,7 @@ class AlbumDetailsPage extends StatefulWidget {
   final VoidCallback onBack;
   final PlaySongCallback onPlaySong;
   final OpenArtistCallback onOpenArtist;
+  final OpenAlbumCallback? onOpenAlbum;
 
   @override
   State<AlbumDetailsPage> createState() => _AlbumDetailsPageState();
@@ -1587,12 +1745,34 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
   late final PlaybackModel _playback;
   List<Map<String, dynamic>> _queueSongs = [];
   String? _currentlyLoadingVideoId;
+  Map<String, int> _yourSongPlays = const {};
+  List<Map<String, dynamic>> _moreByArtist = const [];
 
   @override
   void initState() {
     super.initState();
     _playback = context.read<PlaybackModel>();
     _loadFuture = _loadAlbum();
+  }
+
+  Future<List<Map<String, dynamic>>> _loadMoreByArtist(String artistId) async {
+    if (artistId.isEmpty) return const [];
+    try {
+      final ytmusic = await widget.ytmusicFuture;
+      final artist = Map<String, dynamic>.from(
+        await ytmusic.getArtist(artistId).timeout(const Duration(seconds: 4)),
+      );
+      final items = <Map<String, dynamic>>[
+        ..._asMapList(artist['albums']?['results']),
+        ..._asMapList(artist['singles']?['results']),
+      ];
+      return items
+          .where((item) => _readString(item['browseId']) != widget.albumId)
+          .toList();
+    } catch (error) {
+      Log.w('browse', 'loading more albums by artist failed', error);
+      return const [];
+    }
   }
 
   @override
@@ -1680,6 +1860,14 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
   }
 
   Future<_AlbumDetailsData> _loadAlbum() async {
+    final wantsMoreBy = widget.onOpenAlbum != null;
+    final moreByFuture = wantsMoreBy && widget.artistId.isNotEmpty
+        ? _loadMoreByArtist(widget.artistId)
+        : null;
+    final yourPlaysFuture = ListeningStats.songPlaysThisYear().catchError(
+      (Object _) => const <String, int>{},
+    );
+
     final ytmusic = await widget.ytmusicFuture;
     final album = Map<String, dynamic>.from(
       await ytmusic.getAlbum(widget.albumId),
@@ -1691,6 +1879,16 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
       (sum, t) => sum + ((t['viewCount'] as num?)?.toInt() ?? 0),
     );
     if (total > 0) album['totalViews'] = total;
+
+    final (moreBy, yourPlays) = await (
+      moreByFuture ??
+          (wantsMoreBy
+              ? _loadMoreByArtist(_artistIdFromAlbum(album))
+              : Future.value(const <Map<String, dynamic>>[])),
+      yourPlaysFuture,
+    ).wait;
+    _moreByArtist = moreBy;
+    _yourSongPlays = yourPlays;
     return _AlbumDetailsData(album: album, tracks: tracks);
   }
 
@@ -1706,112 +1904,179 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
     );
   }
 
+  String _albumDurationLabel(_AlbumDetailsData data) {
+    final given = _readString(data.album['duration']);
+    if (given.isNotEmpty) return given;
+    var seconds = 0;
+    for (final track in data.tracks) {
+      seconds +=
+          (track['duration_seconds'] as num?)?.toInt() ??
+          (track['durationSeconds'] as num?)?.toInt() ??
+          0;
+    }
+    if (seconds <= 0) return '';
+    final minutes = (seconds / 60).round();
+    return minutes >= 60
+        ? '${minutes ~/ 60} h ${minutes % 60} min'
+        : '$minutes min';
+  }
+
   Widget _buildHeader(BuildContext context, _AlbumDetailsData data) {
     final colorScheme = Theme.of(context).colorScheme;
-    final artistNames = <String>[];
+    final onHeader = colorScheme.onPrimaryContainer;
+    final artistEntries = <({String name, String id})>[];
     final artists = data.album['artists'];
     if (artists is List) {
       for (final artist in artists) {
         if (artist is Map) {
           final name = _readString(artist['name']);
-          if (name.isNotEmpty) artistNames.add(name);
+          if (name.isNotEmpty) {
+            artistEntries.add((
+              name: name,
+              id: _readString(artist['id'], _artistIdFromAlbum(data.album)),
+            ));
+          }
         }
       }
     }
 
     final thumbnailUrl = _thumbnailUrl(data.album);
     final year = _readString(data.album['year']);
+    final type = _readString(data.album['type'], 'Album');
     final description = _readString(data.album['description']);
+    final totalViews = (data.album['totalViews'] as num?)?.toInt();
+    final duration = _albumDurationLabel(data);
+    final facts = [
+      if (year.isNotEmpty) year,
+      '${data.tracks.length} ${data.tracks.length == 1 ? 'song' : 'songs'}'
+          '${duration.isEmpty ? '' : ', $duration'}',
+      if (totalViews != null && totalViews > 0)
+        '${_compactCount(totalViews)} plays',
+    ].join(' · ');
 
-    return _buildCardShell(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: thumbnailUrl.isEmpty
-                  ? Container(
-                      width: 96,
-                      height: 96,
-                      color: colorScheme.onSurface.withValues(alpha: 0.12),
-                      child: Icon(
-                        Icons.album_rounded,
-                        color: colorScheme.onSurface,
-                      ),
-                    )
-                  : Image.network(
-                      thumbnailUrl,
-                      width: 96,
-                      height: 96,
-                      cacheWidth: 192,
-                      cacheHeight: 192,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
-                        width: 96,
-                        height: 96,
-                        color: colorScheme.onSurface.withValues(alpha: 0.12),
-                        child: Icon(
-                          Icons.album_rounded,
-                          color: colorScheme.onSurface,
-                        ),
-                      ),
-                    ),
+    final coverPlaceholder = Container(
+      color: onHeader.withValues(alpha: 0.12),
+      child: Icon(Icons.album_rounded, color: onHeader, size: 64),
+    );
+
+    return TintedHeader(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          IconButton.filledTonal(
+            tooltip: 'Back',
+            onPressed: widget.onBack,
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.black.withValues(alpha: 0.2),
+              foregroundColor: onHeader,
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _readString(data.album['title'], widget.albumTitle),
-                    style: TextStyle(
-                      color: colorScheme.onSurface,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 6,
-                    children: [
-                      if (artistNames.isNotEmpty)
-                        ...artistNames.map((artistName) {
-                          final artistId = _artistIdFromAlbum(data.album);
-                          return _LinkLabel(
-                            label: artistName,
-                            onTap: () =>
-                                widget.onOpenArtist(artistId, artistName),
-                          );
-                        }),
-                      if (year.isNotEmpty)
-                        Text(
-                          year,
-                          style: TextStyle(color: colorScheme.onSurfaceVariant),
-                        ),
-                      if ((data.album['totalViews'] as num?) != null)
-                        Text(
-                          '${_compactCount((data.album['totalViews'] as num).toInt())} plays',
-                          style: TextStyle(color: colorScheme.onSurfaceVariant),
-                        ),
-                    ],
-                  ),
-                  if (description.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      description,
-                      maxLines: 4,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: colorScheme.onSurfaceVariant),
+            icon: const Icon(Icons.arrow_back_rounded),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 28,
+            runSpacing: 16,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              Container(
+                width: 220,
+                height: 220,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.4),
+                      blurRadius: 34,
+                      offset: const Offset(0, 16),
                     ),
                   ],
-                ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: thumbnailUrl.isEmpty
+                      ? coverPlaceholder
+                      : CachedImage.network(
+                          thumbnailUrl,
+                          fit: BoxFit.cover,
+                          cacheWidth: 440,
+                          cacheHeight: 440,
+                          errorBuilder: (_, _, _) => coverPlaceholder,
+                        ),
+                ),
               ),
-            ),
-          ],
-        ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OverlineLabel(type, color: onHeader.withValues(alpha: 0.8)),
+                    const SizedBox(height: 6),
+                    Text(
+                      _readString(data.album['title'], widget.albumTitle),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: onHeader,
+                        fontSize: 48,
+                        height: 1.05,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        for (final artist in artistEntries)
+                          TextButton(
+                            onPressed: artist.id.isEmpty
+                                ? null
+                                : () => widget.onOpenArtist(
+                                    artist.id,
+                                    artist.name,
+                                  ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: onHeader,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              textStyle: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                              ),
+                            ),
+                            child: Text(cleanArtistName(artist.name)),
+                          ),
+                        Text(
+                          facts,
+                          style: TextStyle(
+                            color: onHeader.withValues(alpha: 0.85),
+                            fontSize: 15,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (description.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        description,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: onHeader.withValues(alpha: 0.8),
+                          fontSize: 13,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1940,6 +2205,30 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
     );
   }
 
+  void _downloadAll(_AlbumDetailsData data) {
+    final downloads = context.read<DownloadsProvider>();
+    var started = 0;
+    for (final song in _queueSongs) {
+      final videoId = song['videoId'] as String? ?? '';
+      if (videoId.isEmpty || downloads.isDownloaded(videoId)) continue;
+      started++;
+      unawaited(
+        downloads.download(
+          videoId: videoId,
+          songName: song['title'] as String? ?? 'Unknown song',
+          artistName: song['artist'] as String? ?? 'Unknown artist',
+          artistId: song['artistId'] as String?,
+        ),
+      );
+    }
+    AppFlushbar.info(
+      context,
+      started == 0
+          ? 'Every song here is already downloaded.'
+          : 'Downloading $started ${started == 1 ? 'song' : 'songs'}…',
+    );
+  }
+
   Widget _buildControlButtons(BuildContext context, _AlbumDetailsData data) {
     final colorScheme = Theme.of(context).colorScheme;
     final videoIds = data.tracks
@@ -1963,58 +2252,130 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
     final playableTracks = data.tracks
         .where((track) => _readString(track['videoId']).isNotEmpty)
         .toList();
+    final yourPlays = videoIds.fold<int>(
+      0,
+      (sum, id) => sum + (_yourSongPlays[id] ?? 0),
+    );
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    return Wrap(
+      spacing: 6,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        IconButton(
-          onPressed: playableTracks.isEmpty ? null : _playback.toggleShuffle,
-          icon: Icon(
-            isShuffled ? Icons.shuffle_on_rounded : Icons.shuffle_rounded,
+        Tooltip(
+          message: isThisAlbumPlaying ? 'Pause' : 'Play',
+          child: Material(
             color: colorScheme.primary,
+            shape: const CircleBorder(),
+            elevation: 3,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: playableTracks.isEmpty
+                  ? null
+                  : () {
+                      if (isThisAlbumPlaying) {
+                        _playback.togglePlayPause();
+                        return;
+                      }
+                      final playableIndices = <int>[
+                        for (var i = 0; i < _queueSongs.length; i++)
+                          if ((_queueSongs[i]['videoId'] as String? ?? '')
+                              .isNotEmpty)
+                            i,
+                      ];
+                      if (playableIndices.isEmpty) return;
+                      final startIndex = isShuffled
+                          ? playableIndices[Random().nextInt(
+                              playableIndices.length,
+                            )]
+                          : playableIndices.first;
+                      _playAlbumTrackAtIndex(startIndex);
+                    },
+              child: Padding(
+                padding: const EdgeInsets.all(15),
+                child: Icon(
+                  isThisAlbumPlaying
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                  color: colorScheme.onPrimary,
+                  size: 30,
+                ),
+              ),
+            ),
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 4),
+        ShuffleButton(
+          active: isShuffled,
+          onTap: playableTracks.isEmpty ? null : _playback.toggleShuffle,
+        ),
+        RepeatButton(mode: repeatMode, onTap: _playback.cycleRepeatMode),
         IconButton(
-          iconSize: 40,
-          onPressed: playableTracks.isEmpty
-              ? null
-              : () {
-                  if (isThisAlbumPlaying) {
-                    _playback.togglePlayPause();
-                    return;
-                  }
-                  final playableIndices = <int>[
-                    for (var i = 0; i < _queueSongs.length; i++)
-                      if ((_queueSongs[i]['videoId'] as String? ?? '')
-                          .isNotEmpty)
-                        i,
-                  ];
-                  if (playableIndices.isEmpty) return;
-                  final startIndex = isShuffled
-                      ? playableIndices[Random().nextInt(
-                          playableIndices.length,
-                        )]
-                      : playableIndices.first;
-                  _playAlbumTrackAtIndex(startIndex);
-                },
+          tooltip: 'Download all songs',
+          onPressed: playableTracks.isEmpty ? null : () => _downloadAll(data),
           icon: Icon(
-            isThisAlbumPlaying
-                ? Icons.pause_circle_rounded
-                : Icons.play_circle_rounded,
-            color: colorScheme.primary,
+            Icons.download_rounded,
+            color: colorScheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(width: 12),
-        IconButton(
-          onPressed: _playback.cycleRepeatMode,
-          icon: Icon(switch (repeatMode) {
-            PlayerRepeatMode.off => Icons.repeat_rounded,
-            PlayerRepeatMode.all => Icons.repeat_on_rounded,
-            PlayerRepeatMode.one => Icons.repeat_one_on_rounded,
-          }, color: colorScheme.primary),
-        ),
+        if (yourPlays > 0) ...[
+          const SizedBox(width: 8),
+          Text(
+            "You've played songs from here $yourPlays "
+            "${yourPlays == 1 ? 'time' : 'times'} this year ✨",
+            style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13),
+          ),
+        ],
       ],
+    );
+  }
+
+  Widget _buildMoreByArtist(_AlbumDetailsData data) {
+    final onOpenAlbum = widget.onOpenAlbum;
+    if (onOpenAlbum == null) return const SizedBox.shrink();
+    final artistId = _artistIdFromAlbum(data.album);
+    final artistName = cleanArtistName(
+      _artistNameFromTrack(
+        data.tracks.isEmpty ? data.album : data.tracks.first,
+      ),
+    );
+    final items = _moreByArtist;
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Builder(
+      builder: (context) {
+        return Padding(
+          padding: const EdgeInsets.only(top: 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SectionHeading(
+                'More by $artistName',
+                actionLabel: 'Open artist',
+                onAction: artistId.isEmpty
+                    ? null
+                    : () => widget.onOpenArtist(artistId, artistName),
+              ),
+              CoverGrid(
+                maxRows: 1,
+                children: [
+                  for (final item in items)
+                    CoverCard(
+                      imageUrl: _thumbnailUrl(item),
+                      title: _readString(item['title'], 'Album'),
+                      subtitle: _readString(item['year']),
+                      onTap: () => onOpenAlbum(
+                        _readString(item['browseId']),
+                        _readString(item['title'], 'Album'),
+                        artistId,
+                        artistName,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -2031,6 +2392,12 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
         : false;
     final durationLabel = _durationLabelFromItem(item);
     final playsLabel = _playsLabelFromItem(item);
+    final yourPlays = _yourSongPlays[videoId] ?? 0;
+    final isCurrent =
+        videoId.isNotEmpty &&
+        context.select<PlaybackModel, bool>(
+          (p) => p.currentSongPath == 'yt:$videoId',
+        );
 
     return _wrapSongTileWithContextMenu(
       context: context,
@@ -2044,19 +2411,25 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
             horizontal: 12,
             vertical: 6,
           ),
-          leading: Text(
-            '${index + 1}',
-            style: TextStyle(
-              color: colorScheme.onSurface,
-              fontWeight: FontWeight.w600,
-            ),
+          leading: SizedBox(
+            width: 28,
+            child: isCurrent
+                ? Icon(Icons.graphic_eq_rounded, color: colorScheme.primary)
+                : Text(
+                    '${index + 1}',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: colorScheme.onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
           ),
           title: Text(
             title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: colorScheme.onSurface,
+              color: isCurrent ? colorScheme.primary : colorScheme.onSurface,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -2088,6 +2461,31 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (yourPlays > 0) ...[
+                Tooltip(
+                  message: 'Your plays this year',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.headphones_rounded,
+                        size: 14,
+                        color: colorScheme.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '$yourPlays',
+                        style: TextStyle(
+                          color: colorScheme.primary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 14),
+              ],
               if (playsLabel != null) ...[
                 Text(
                   playsLabel,
@@ -2115,12 +2513,15 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
                         'thumbnailUrl': thumbnailUrl,
                         'artistId': artistId,
                       }),
-                  icon: Icon(
-                    isLiked
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    color: colorScheme.onSurface,
-                    size: 20,
+                  icon: PopOnChange(
+                    trigger: isLiked,
+                    child: Icon(
+                      isLiked
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      color: colorScheme.onSurface,
+                      size: 20,
+                    ),
                   ),
                   splashRadius: 18,
                 ),
@@ -2140,7 +2541,11 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
       builder: (context, snapshot) {
         final colorScheme = Theme.of(context).colorScheme;
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const TrackListSkeleton(
+            count: 10,
+            scrollable: true,
+            padding: EdgeInsets.all(16),
+          );
         }
 
         if (snapshot.hasError) {
@@ -2170,37 +2575,15 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
         }
 
         _queueSongs = _buildQueueSongs(data.tracks);
+        ArtworkScope.setImageUrl(context, _thumbnailUrl(data.album));
 
         return SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: widget.onBack,
-                    icon: Icon(
-                      Icons.arrow_back_rounded,
-                      color: colorScheme.onSurface,
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      _readString(data.album['title'], widget.albumTitle),
-                      style: TextStyle(
-                        color: colorScheme.onSurface,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
               _buildHeader(context, data),
-              const SizedBox(height: 10),
+              const SizedBox(height: 16),
               _buildControlButtons(context, data),
               if (data.tracks.isEmpty)
                 Padding(
@@ -2231,6 +2614,7 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
                   (entry) => _buildTrackTile(entry.value, entry.key),
                 ),
               ],
+              _buildMoreByArtist(data),
             ],
           ),
         );
@@ -2323,18 +2707,26 @@ class YoutubeChannelDetailsPage extends StatefulWidget {
 
 class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
   late Future<_YoutubeChannelData> _loadFuture;
+  late Future<int> _yourPlays;
 
   @override
   void initState() {
     super.initState();
     _loadFuture = _load();
+    _yourPlays = _loadYourPlays();
   }
+
+  Future<int> _loadYourPlays() => ListeningStats.artistPlaysThisYear(
+    artistName: widget.channelName,
+    channelId: widget.channelId,
+  ).catchError((Object _) => 0);
 
   @override
   void didUpdateWidget(covariant YoutubeChannelDetailsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.channelId != widget.channelId) {
       _loadFuture = _load();
+      _yourPlays = _loadYourPlays();
     }
   }
 
@@ -2415,141 +2807,153 @@ class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
       (p) => p.repeatMode,
     );
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            colorScheme.primary.withValues(alpha: 0.35),
-            colorScheme.surface,
-          ],
-        ),
-      ),
-      padding: const EdgeInsets.fromLTRB(24, 32, 24, 28),
+    final onHeader = colorScheme.onPrimaryContainer;
+    final avatarPlaceholder = Container(
+      color: onHeader.withValues(alpha: 0.12),
+      child: Icon(Icons.person_rounded, color: onHeader, size: 64),
+    );
+
+    return TintedHeader(
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: thumbnailUrl.isEmpty
-                ? Container(
-                    width: 128,
-                    height: 128,
-                    color: colorScheme.onSurface.withValues(alpha: 0.12),
-                    child: Icon(
-                      Icons.person_rounded,
-                      color: colorScheme.onSurface,
-                      size: 48,
+          IconButton.filledTonal(
+            tooltip: 'Back',
+            onPressed: widget.onBack,
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.black.withValues(alpha: 0.2),
+              foregroundColor: onHeader,
+            ),
+            icon: const Icon(Icons.arrow_back_rounded),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 28,
+            runSpacing: 16,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              Container(
+                width: 180,
+                height: 180,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.4),
+                      blurRadius: 34,
+                      offset: const Offset(0, 16),
                     ),
-                  )
-                : Image.network(
-                    thumbnailUrl,
-                    width: 128,
-                    height: 128,
-                    cacheWidth: 256,
-                    cacheHeight: 256,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
-                      width: 128,
-                      height: 128,
-                      color: colorScheme.onSurface.withValues(alpha: 0.12),
-                      child: Icon(
-                        Icons.person_rounded,
-                        color: colorScheme.onSurface,
-                        size: 48,
+                  ],
+                ),
+                child: ClipOval(
+                  child: thumbnailUrl.isEmpty
+                      ? avatarPlaceholder
+                      : CachedImage.network(
+                          thumbnailUrl,
+                          fit: BoxFit.cover,
+                          cacheWidth: 360,
+                          cacheHeight: 360,
+                          errorBuilder: (_, _, _) => avatarPlaceholder,
+                        ),
+                ),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OverlineLabel(
+                      'Channel',
+                      color: onHeader.withValues(alpha: 0.8),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      cleanArtistName(name),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: onHeader,
+                        fontSize: 52,
+                        height: 1.05,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'CHANNEL',
-            style: TextStyle(
-              color: colorScheme.onSurfaceVariant,
-              fontSize: 12,
-              letterSpacing: 1.5,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            name,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: colorScheme.onSurface,
-              fontSize: 26,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          if (subscriberCount.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              _formatSubscribers(subscriberCount),
-              style: TextStyle(color: colorScheme.onSurfaceVariant),
-            ),
-          ],
-          if (description.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              description,
-              textAlign: TextAlign.center,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: colorScheme.onSurfaceVariant),
-            ),
-          ],
-          if (videos.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconButton(
-                  onPressed: playback.toggleShuffle,
-                  icon: Icon(
-                    Icons.shuffle_rounded,
-                    color: isShuffled
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 20),
-                Material(
-                  color: colorScheme.primary,
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => isThisChannelPlaying
-                        ? playback.togglePlayPause()
-                        : _playVideos(videos, shuffle: true),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Icon(
-                        isThisChannelPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        color: colorScheme.onPrimary,
-                        size: 30,
+                    if (subscriberCount.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _formatSubscribers(subscriberCount),
+                        style: TextStyle(
+                          color: onHeader.withValues(alpha: 0.85),
+                          fontSize: 15,
+                        ),
                       ),
-                    ),
-                  ),
+                    ],
+                    if (description.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        description,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: onHeader.withValues(alpha: 0.8),
+                          fontSize: 13,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                    if (videos.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: () => isThisChannelPlaying
+                                ? playback.togglePlayPause()
+                                : _playVideos(videos, shuffle: true),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: onHeader,
+                              foregroundColor: colorScheme.primaryContainer,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 22,
+                                vertical: 16,
+                              ),
+                            ),
+                            icon: Icon(
+                              isThisChannelPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                            ),
+                            label: Text(
+                              isThisChannelPlaying ? 'Pause' : 'Play',
+                            ),
+                          ),
+                          ShuffleButton(
+                            active: isShuffled,
+                            onTap: playback.toggleShuffle,
+                            onTinted: true,
+                          ),
+                          RepeatButton(
+                            mode: repeatMode,
+                            onTap: playback.cycleRepeatMode,
+                            onTinted: true,
+                          ),
+                          YourPlaysChip(
+                            plays: _yourPlays,
+                            label: (n) =>
+                                "You've played ${cleanArtistName(name)} $n "
+                                "${n == 1 ? 'time' : 'times'} this year ✨",
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(width: 20),
-                IconButton(
-                  onPressed: playback.cycleRepeatMode,
-                  icon: Icon(
-                    repeatMode == PlayerRepeatMode.one
-                        ? Icons.repeat_one_rounded
-                        : Icons.repeat_rounded,
-                    color: repeatMode == PlayerRepeatMode.off
-                        ? colorScheme.onSurfaceVariant
-                        : colorScheme.primary,
-                  ),
-                ),
-              ],
-            ),
-          ],
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -2597,7 +3001,7 @@ class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
               ? Icon(Icons.smart_display_rounded, color: colorScheme.onSurface)
               : ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: Image.network(
+                  child: CachedImage.network(
                     thumbnailUrl,
                     width: 54,
                     height: 54,
@@ -2639,12 +3043,15 @@ class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
                         'thumbnailUrl': thumbnailUrl,
                         'artistId': widget.channelId,
                       }),
-                  icon: Icon(
-                    isLiked
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    color: colorScheme.onSurface,
-                    size: 20,
+                  icon: PopOnChange(
+                    trigger: isLiked,
+                    child: Icon(
+                      isLiked
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      color: colorScheme.onSurface,
+                      size: 20,
+                    ),
                   ),
                   splashRadius: 18,
                 ),
@@ -2672,7 +3079,11 @@ class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
       builder: (context, snapshot) {
         final colorScheme = Theme.of(context).colorScheme;
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const TrackListSkeleton(
+            count: 10,
+            scrollable: true,
+            padding: EdgeInsets.all(16),
+          );
         }
 
         if (snapshot.hasError) {
@@ -2698,37 +3109,16 @@ class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
             ),
           );
         final topStreamed = mostStreamed.take(5).toList();
+        ArtworkScope.setImageUrl(
+          context,
+          (channel?['thumbnailUrl'] as String?) ?? '',
+        );
 
         return SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: widget.onBack,
-                    icon: Icon(
-                      Icons.arrow_back_rounded,
-                      color: colorScheme.onSurface,
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      cleanArtistName(
-                        (channel?['name'] as String?) ?? widget.channelName,
-                      ),
-                      style: TextStyle(
-                        color: colorScheme.onSurface,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
               _buildHeader(context, channel, videos),
               const SizedBox(height: 14),
               _buildSearchEngineToggle(context),
@@ -2842,7 +3232,7 @@ class _YoutubeSearchResultsPageState extends State<YoutubeSearchResultsPage> {
               ? Icon(Icons.smart_display_rounded, color: colorScheme.onSurface)
               : ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: Image.network(
+                  child: CachedImage.network(
                     thumbnailUrl,
                     width: 54,
                     height: 54,
@@ -2918,7 +3308,11 @@ class _YoutubeSearchResultsPageState extends State<YoutubeSearchResultsPage> {
       builder: (context, snapshot) {
         final colorScheme = Theme.of(context).colorScheme;
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const TrackListSkeleton(
+            count: 10,
+            scrollable: true,
+            padding: EdgeInsets.all(16),
+          );
         }
 
         if (snapshot.hasError) {

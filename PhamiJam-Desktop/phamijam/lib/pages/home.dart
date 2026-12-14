@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'package:phamijam/widgets/artwork_theme.dart';
+import 'package:phamijam/widgets/motion.dart';
+import 'package:phamijam/widgets/loading_skeletons.dart';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -36,6 +39,13 @@ import 'package:phamijam/services/google_auth_service.dart';
 import 'package:phamijam/services/google_drive_auth_service.dart';
 import 'package:phamijam/services/listening_history_service.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/services/windows_media_controls.dart';
+import 'package:phamijam/services/listening_stats.dart';
+import 'package:phamijam/services/wrapped_stats.dart';
+import 'package:phamijam/services/friend_activity_service.dart';
+import 'package:phamijam/models/friend_activity_item.dart';
+import 'package:phamijam/pages/jamstats_page.dart';
+import 'package:phamijam/services/youtube_clients.dart';
 import 'package:phamijam/services/playlist_cover_service.dart';
 import 'package:phamijam/services/recent_searches_prefs.dart';
 import 'package:phamijam/services/presence_service.dart';
@@ -44,7 +54,9 @@ import 'package:phamijam/services/share_link_service.dart';
 import 'package:phamijam/services/youtube_data_service.dart';
 import 'package:phamijam/services/youtube_playlist_service.dart';
 import 'package:phamijam/widgets/converter.dart';
+import 'package:phamijam/widgets/home_hero_cards.dart';
 import 'package:phamijam/widgets/home_playlist_card.dart';
+import 'package:phamijam/widgets/keyboard_shortcuts.dart';
 import 'package:phamijam/widgets/music_browse_pages.dart';
 import 'package:phamijam/widgets/mixed_playlist_page.dart';
 import 'package:phamijam/widgets/playlist_inspect.dart';
@@ -63,17 +75,22 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt;
 import 'package:ytmusicapi_dart/ytmusicapi_dart.dart';
 import 'package:phamijam/widgets/quick_access_row.dart';
 import 'package:phamijam/services/mixed_playlist_service.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class _YouTubeResolvedStreams {
   const _YouTubeResolvedStreams({
     required this.urls,
     required this.expiresAt,
     this.muxedMp4ByHeight = const <int, String>{},
+    this.videoOnlyByHeight = const <int, String>{},
+    this.bestAudioUrl,
   });
 
   final List<String> urls;
   final DateTime expiresAt;
   final Map<int, String> muxedMp4ByHeight;
+  final Map<int, String> videoOnlyByHeight;
+  final String? bestAudioUrl;
 }
 
 class Home extends StatefulWidget {
@@ -87,6 +104,8 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   late final TextEditingController _searchController;
+  final FocusNode _searchFocusNode = FocusNode(debugLabel: 'search');
+  double _volumeBeforeMute = 50;
   List<String> _recentSearches = const [];
   late final PlaybackModel _playback;
   late final DownloadsProvider _downloads;
@@ -109,6 +128,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   final Map<String, Future<_YouTubeResolvedStreams>>
   _resolvingStreamsByVideoId = <String, Future<_YouTubeResolvedStreams>>{};
   List<PlayEvent> _recentlyPlayedTracks = <PlayEvent>[];
+  Future<WrappedStats>? _homeWeekStats;
+  Future<List<FriendActivityItem>>? _homeFriendsFeed;
   List<Map<String, dynamic>> _myPlaylists = <Map<String, dynamic>>[];
   bool _isLoadingHomeDashboard = false;
   bool _showingSkipSuggestion = false;
@@ -116,6 +137,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String? _currentlyLoadingRecentVideoId;
   bool? _taskbarHasTrack;
   bool? _taskbarIsPlaying;
+  WindowsMediaControls? _mediaControls;
+  Uint8List? _mediaCoverBytes;
+  String? _mediaCoverPath;
   StreamSubscription<DeepLinkTarget>? _deepLinkSubscription;
   StreamSubscription<Map<String, String>>? _playlistCoverSubscription;
   StreamSubscription<List<Map<String, dynamic>>>? _homeMixedSubscription;
@@ -131,6 +155,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    HardwareKeyboard.instance.addHandler(_handleHomeKeyEvent);
     _playback = context.read<PlaybackModel>();
     _downloads = context.read<DownloadsProvider>();
     _downloads.resolveStreamUrls = (videoId) =>
@@ -200,7 +225,72 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _updateTaskbarThumbnailToolbar();
       });
+      _mediaControls = WindowsMediaControls(
+        onPlay: () async {
+          if (!_playback.isPlaying) await _handlePlayPauseToggle();
+        },
+        onPause: () async {
+          if (_playback.isPlaying) await _handlePlayPauseToggle();
+        },
+        onNext: () => _playback.playNext(),
+        onPrevious: () => _playback.playPrevious(),
+        onSeek: (position) => _playback.seekTo(position),
+      )..start();
+      _playback.addListener(_updateMediaControls);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _updateMediaControls();
+      });
     }
+  }
+
+  void _updateMediaControls() {
+    final controls = _mediaControls;
+    if (controls == null) return;
+    final path = _playback.currentSongPath ?? '';
+    if (path.isEmpty) {
+      controls.update(null);
+      return;
+    }
+
+    final videoId =
+        _playback.currentYouTubeVideoId ??
+        (path.startsWith('yt:') ? path.substring(3) : null);
+    var artwork = '';
+    if (videoId != null && videoId.isNotEmpty) {
+      artwork = 'https://i.ytimg.com/vi/$videoId/mqdefault.jpg';
+    } else {
+      final cover = _playback.coverImageBytes;
+      if (cover != null && cover.isNotEmpty) {
+        if (identical(cover, _mediaCoverBytes)) {
+          artwork = _mediaCoverPath ?? '';
+        } else {
+          _mediaCoverBytes = cover;
+          _mediaCoverPath = null;
+          unawaited(
+            WindowsMediaControls.coverFileFor(cover).then((coverPath) {
+              if (identical(cover, _mediaCoverBytes)) {
+                _mediaCoverPath = coverPath;
+                _updateMediaControls();
+              }
+            }),
+          );
+        }
+      }
+    }
+
+    controls.update(
+      MediaControlsState(
+        title: _playback.songName,
+        artist: _playback.artistName,
+        album: '',
+        artwork: artwork,
+        playing: _playback.isPlaying,
+        canPrevious: true,
+        canNext: true,
+        position: _playback.progress,
+        duration: _playback.duration ?? Duration.zero,
+      ),
+    );
   }
 
   @override
@@ -258,14 +348,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     _taskbarHasTrack = hasTrack;
     _taskbarIsPlaying = isPlaying;
 
+    void retryLater(Object error) {
+      _taskbarHasTrack = null;
+      _taskbarIsPlaying = null;
+      Log.w('taskbar', 'thumbnail toolbar update failed', error);
+    }
+
     if (!hasTrack) {
-      try {
-        WindowsTaskbar.resetThumbnailToolbar();
-      } catch (_) {}
+      unawaited(WindowsTaskbar.resetThumbnailToolbar().catchError(retryLater));
       return;
     }
 
-    try {
+    unawaited(
       WindowsTaskbar.setThumbnailToolbar([
         ThumbnailToolbarButton(
           ThumbnailToolbarAssetIcon('assets/icons/taskbar/previous.ico'),
@@ -286,8 +380,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           'Next',
           () => _playback.playNext(),
         ),
-      ]);
-    } catch (_) {}
+      ]).catchError(retryLater),
+    );
   }
 
   Future<void> _showSkipSuggestionDialog(
@@ -389,6 +483,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       setState(() {
         _recentlyPlayedTracks = recent;
         _myPlaylists = playlists;
+        _homeWeekStats = ListeningStats.lastSevenDays();
+        if (forceRefresh) _homeFriendsFeed = null;
       });
     } catch (error) {
       if (!mounted) return;
@@ -644,14 +740,102 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return found;
   }
 
-  KeyEventResult _handleHomeKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    if (event.logicalKey != LogicalKeyboardKey.space) {
-      return KeyEventResult.ignored;
+  bool _handleHomeKeyEvent(KeyEvent event) {
+    if (!mounted) return false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    final shortcut = matchShortcut(event);
+    if (shortcut == null) return false;
+    if (_isTextInputFocused() && shortcut.action != ShortcutAction.search) {
+      return false;
     }
-    if (_isTextInputFocused()) return KeyEventResult.ignored;
-    _handlePlayPauseToggle();
-    return KeyEventResult.handled;
+    _runShortcut(shortcut.action);
+    return true;
+  }
+
+  void _runShortcut(ShortcutAction action) {
+    final hasTrack = (_playback.currentSongPath ?? '').isNotEmpty;
+    switch (action) {
+      case ShortcutAction.playPause:
+        unawaited(_handlePlayPauseToggle());
+      case ShortcutAction.next:
+        unawaited(_playback.playNext());
+      case ShortcutAction.previous:
+        unawaited(_playback.playPrevious());
+      case ShortcutAction.seekForward:
+        _seekBy(const Duration(seconds: 5));
+      case ShortcutAction.seekBack:
+        _seekBy(const Duration(seconds: -5));
+      case ShortcutAction.shuffle:
+        _playback.toggleShuffle();
+      case ShortcutAction.repeat:
+        _playback.cycleRepeatMode();
+      case ShortcutAction.volumeUp:
+        _changeVolumeBy(5);
+      case ShortcutAction.volumeDown:
+        _changeVolumeBy(-5);
+      case ShortcutAction.mute:
+        final current = _playback.currentSliderValue;
+        if (current > 0) {
+          _volumeBeforeMute = current;
+          unawaited(_playback.applyVolume(0));
+        } else {
+          unawaited(
+            _playback.applyVolume(
+              _volumeBeforeMute > 0 ? _volumeBeforeMute : 50,
+            ),
+          );
+        }
+      case ShortcutAction.like:
+        if ((_playback.currentYouTubeVideoId ?? '').isNotEmpty) {
+          final wasLiked = context.read<LikedSongsProvider>().isLiked(
+            _playback.currentYouTubeVideoId!,
+          );
+          _handleVideoPreviewMenuSelection('toggle_like');
+          AppFlushbar.info(
+            context,
+            wasLiked ? 'Removed from Liked Songs' : 'Added to Liked Songs',
+          );
+        }
+      case ShortcutAction.fullscreenVideo:
+        if (hasTrack && (_playback.currentYouTubeVideoId ?? '').isNotEmpty) {
+          _openFullscreenVideo();
+        }
+      case ShortcutAction.search:
+        _searchFocusNode.requestFocus();
+        _searchController.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _searchController.text.length,
+        );
+      case ShortcutAction.showShortcuts:
+        unawaited(showKeyboardShortcutsDialog(context));
+      case ShortcutAction.leaveFullscreen:
+        break;
+    }
+  }
+
+  void _seekBy(Duration offset) {
+    if ((_playback.currentSongPath ?? '').isEmpty) return;
+    final duration = _playback.duration ?? Duration.zero;
+    var target = _playback.progress + offset;
+    if (target < Duration.zero) target = Duration.zero;
+    if (duration > Duration.zero && target > duration) target = duration;
+    unawaited(_playback.seekTo(target));
+  }
+
+  void _changeVolumeBy(double delta) {
+    final next = (_playback.currentSliderValue + delta).clamp(0.0, 100.0);
+    unawaited(_playback.applyVolume(next.toDouble()));
+  }
+
+  Future<void> _openFullscreenVideo() {
+    return Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) =>
+            FullscreenVideoPage(loadAvailableHeights: _availableVideoHeights),
+        fullscreenDialog: true,
+      ),
+    );
   }
 
   void _registerLogSnapshots() {
@@ -680,6 +864,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         'search engine: ${settings.searchEngine.name}',
         'autoplay: ${settings.autoplayEnabled}',
         'crossfade: ${settings.crossfadeEnabled} (${settings.crossfadeDurationMs} ms)',
+        'artwork colors: ${settings.artworkColors}',
         'Discord rich presence: ${settings.discordRichPresenceEnabled}',
         'show activity: ${settings.showActivityEnabled}',
         'suggest removing skipped: ${settings.suggestRemovingSkippedSongs}',
@@ -771,8 +956,39 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     await _resolvePlayableYouTubeStreamUrls(videoId, applyQuality: false);
     final cached = _resolvedStreamsCache[videoId];
     if (cached == null) return const <int>[];
-    return cached.muxedMp4ByHeight.keys.toList()
-      ..sort((a, b) => b.compareTo(a));
+    return {
+      ...cached.muxedMp4ByHeight.keys,
+      ...cached.videoOnlyByHeight.keys,
+    }.toList()..sort((a, b) => b.compareTo(a));
+  }
+
+  static const _autoVideoHeight = 480;
+
+  String? _pickVideoOnlyUrl(_YouTubeResolvedStreams resolved) {
+    if (resolved.videoOnlyByHeight.isEmpty || resolved.bestAudioUrl == null) {
+      return null;
+    }
+    final preferred = _playback.preferredVideoHeight;
+    if (resolved.muxedMp4ByHeight.isNotEmpty &&
+        (preferred == null ||
+            resolved.muxedMp4ByHeight.containsKey(preferred))) {
+      return null;
+    }
+    final target = preferred ?? _autoVideoHeight;
+    final heights = resolved.videoOnlyByHeight.keys.toList()..sort();
+    final below = heights.where((h) => h <= target);
+    final chosen = below.isNotEmpty ? below.last : heights.first;
+    return resolved.videoOnlyByHeight[chosen];
+  }
+
+  static int _videoCodecRank(yt.VideoOnlyStreamInfo stream) {
+    final codec = stream.videoCodec.toLowerCase();
+    final isMp4 = stream.container.name.toLowerCase() == 'mp4';
+    if (codec.startsWith('avc1') && isMp4) return 0;
+    if (isMp4 && !codec.startsWith('av01')) return 1;
+    if (!codec.startsWith('av01') && !codec.startsWith('vp09')) return 2;
+    if (codec.startsWith('vp09')) return 3;
+    return 4;
   }
 
   Future<List<String>> _resolvePlayableYouTubeStreamUrls(
@@ -803,6 +1019,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       try {
         manifest = await _youtubeExplode.videos.streamsClient.getManifest(
           videoId,
+          ytClients: [YoutubeClients.visionOs],
+          requireWatchPage: true,
         );
       } catch (error) {
         Log.e(
@@ -900,10 +1118,41 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         }
       }
 
+      final bestVideoByHeight = <int, yt.VideoOnlyStreamInfo>{};
+      for (final stream in manifest.videoOnly) {
+        final height = stream.videoResolution.height;
+        if (height <= 0 || height > 1080) continue;
+        final existing = bestVideoByHeight[height];
+        if (existing == null) {
+          bestVideoByHeight[height] = stream;
+          continue;
+        }
+        final byRank = _videoCodecRank(
+          stream,
+        ).compareTo(_videoCodecRank(existing));
+        if (byRank < 0 ||
+            (byRank == 0 &&
+                stream.bitrate.bitsPerSecond >
+                    existing.bitrate.bitsPerSecond)) {
+          bestVideoByHeight[height] = stream;
+        }
+      }
+
+      final bestAudio = mp4AudioOnly.isNotEmpty
+          ? mp4AudioOnly.withHighestBitrate()
+          : (otherAudioOnly.isNotEmpty
+                ? otherAudioOnly.withHighestBitrate()
+                : null);
+
       final resolved = _YouTubeResolvedStreams(
         urls: deduped,
         expiresAt: DateTime.now().add(_resolvedStreamsTtl),
         muxedMp4ByHeight: muxedMp4ByHeight,
+        videoOnlyByHeight: {
+          for (final entry in bestVideoByHeight.entries)
+            entry.key: entry.value.url.toString(),
+        },
+        bestAudioUrl: bestAudio?.url.toString(),
       );
       _resolvedStreamsCache[videoId] = resolved;
 
@@ -955,6 +1204,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> _openYouTubeStream(
     String streamUrl, {
     Map<String, String>? headers,
+    String? externalAudioUrl,
     AppAudioPlayer? target,
     Duration? startAt,
     bool autoPlay = true,
@@ -967,6 +1217,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       streamUrl,
       headers: headers,
       start: start != null && start > Duration.zero ? start : null,
+      externalAudioUrl: externalAudioUrl,
     );
 
     if (isMain && !silent) {
@@ -1012,6 +1263,39 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 silent: silent,
               );
               return;
+            }
+
+            if (target == null) {
+              final resolved = await _resolveYouTubeStreams(videoId);
+              final videoUrl = _pickVideoOnlyUrl(resolved);
+              final audioUrl = resolved.bestAudioUrl;
+              if (videoUrl != null && audioUrl != null) {
+                try {
+                  await _openYouTubeStream(
+                    videoUrl,
+                    headers: _youtubeHttpHeaders,
+                    externalAudioUrl: audioUrl,
+                    startAt: startAt,
+                    autoPlay: autoPlay,
+                    silent: silent,
+                  );
+                  Log.i(
+                    'audio',
+                    'opened video with separate audio for $videoId',
+                  );
+                  return;
+                } catch (error) {
+                  Log.w(
+                    'audio',
+                    'video with separate audio failed for $videoId, '
+                        'falling back to audio only',
+                    error,
+                  );
+                  try {
+                    await player.stop();
+                  } catch (_) {}
+                }
+              }
             }
 
             final streamUrls = await _resolvePlayableYouTubeStreamUrls(videoId);
@@ -1488,28 +1772,157 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
+  String get _greeting {
+    final hour = DateTime.now().hour;
+    final part = hour < 5
+        ? 'Good night'
+        : hour < 12
+        ? 'Good morning'
+        : hour < 18
+        ? 'Good afternoon'
+        : 'Good evening';
+    return userDisplayName == null ? part : '$part, $userDisplayName';
+  }
+
+  Future<List<FriendActivityItem>> get _friendsFeed {
+    final existing = _homeFriendsFeed;
+    if (existing != null) return existing;
+    if (!_friends.hasLoadedOnce) return Future.value(const []);
+    return _homeFriendsFeed = FriendActivityService.fetchFeed(_friends.friends)
+        .catchError((Object error) {
+          Log.w('home', 'friend activity for home failed', error);
+          return const <FriendActivityItem>[];
+        });
+  }
+
+  void _openJamstats() {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const JamstatsPage()));
+  }
+
+  Widget _buildHomeHeroRow() {
+    final hasSong = context.select<PlaybackModel, bool>(
+      (p) => (p.currentSongPath ?? '').isNotEmpty,
+    );
+    final continueCard = ContinueListeningCard(
+      onPlayPause: _handlePlayPauseToggle,
+      onOpenQueue: () => _openQueueSheet(context),
+    );
+    return FutureBuilder<WrappedStats>(
+      future: _homeWeekStats,
+      builder: (context, snapshot) {
+        final stats = snapshot.data;
+        final hasStats = stats != null && !stats.isEmpty;
+        if (!hasSong && !hasStats) return const SizedBox.shrink();
+        final favourites = hasStats
+            ? RecentFavouritesCard(
+                stats: _homeWeekStats!,
+                onOpenJamstats: _openJamstats,
+              )
+            : null;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 28),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (!hasSong) return favourites!;
+              if (favourites == null) return continueCard;
+              if (constraints.maxWidth < 860) {
+                return Column(
+                  children: [
+                    continueCard,
+                    const SizedBox(height: 16),
+                    favourites,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 3, child: continueCard),
+                  const SizedBox(width: 20),
+                  Expanded(flex: 2, child: favourites),
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildJumpBackInRow() {
+    context.select<FriendsProvider, bool>((f) => f.hasLoadedOnce);
+    return FutureBuilder<List<FriendActivityItem>>(
+      future: _friendsFeed,
+      builder: (context, snapshot) {
+        final hasFriends = (snapshot.data ?? const []).isNotEmpty;
+        final jumpBackIn = _buildJumpBackInSection();
+        if (!hasFriends) return jumpBackIn;
+        final panel = FriendsListeningPanel(
+          feed: _friendsFeed,
+          onOpenFriend: (uid) =>
+              _onSidebarTabSelected('friend_profile', extra: {'uid': uid}),
+          onSeeAll: () => _onSidebarTabSelected('friend_activity'),
+        );
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 860) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [jumpBackIn, const SizedBox(height: 24), panel],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: jumpBackIn),
+                const SizedBox(width: 20),
+                SizedBox(width: 340, child: panel),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _buildHomeDashboard() {
     final colorScheme = Theme.of(context).colorScheme;
     final isEmpty = _recentlyPlayedTracks.isEmpty && _myPlaylists.isEmpty;
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Text(
-                  'Welcome back${userDisplayName == null ? '' : ', $userDisplayName'}',
-                  style: TextStyle(
-                    color: colorScheme.onSurface,
-                    fontSize: 26,
-                    fontWeight: FontWeight.bold,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _greeting,
+                      style: TextStyle(
+                        color: colorScheme.onSurface,
+                        fontSize: 32,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Pick up where you left off, or start something new.',
+                      style: TextStyle(
+                        color: colorScheme.onSurfaceVariant,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               IconButton(
+                tooltip: 'Refresh',
                 onPressed: _isLoadingHomeDashboard
                     ? null
                     : () => _loadHomeDashboardData(forceRefresh: true),
@@ -1517,13 +1930,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
             ],
           ),
-          const SizedBox(height: 18),
-          if (_isLoadingHomeDashboard && isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 40),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_homeDashboardError != null && isEmpty)
+          const SizedBox(height: 22),
+          if (_isLoadingHomeDashboard && isEmpty) ...[
+            _buildHomeSectionTitle('Your Playlists'),
+            const PlaylistCardsSkeleton(count: 8),
+            const SizedBox(height: 24),
+            _buildHomeSectionTitle('Jump Back In'),
+            const PlaylistCardsSkeleton(count: 8, height: 210),
+          ] else if (_homeDashboardError != null && isEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Text(
@@ -1532,12 +1946,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
             )
           else ...[
-            _buildQuickAccessSection(),
-            _buildRecentArtistsSection(),
+            _buildHomeHeroRow().appear(context),
+            _buildQuickAccessSection().appear(context, index: 1),
+            _buildRecentArtistsSection().appear(context, index: 2),
             if (_recentlyPlayedTracks.isNotEmpty) const SizedBox(height: 24),
-            _buildYourPlaylistsSection(),
+            _buildYourPlaylistsSection().appear(context, index: 3),
             const SizedBox(height: 24),
-            _buildJumpBackInSection(),
+            _buildJumpBackInRow().appear(context, index: 4),
           ],
         ],
       ),
@@ -1689,9 +2104,37 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       }
 
       if (searchEngine == SearchEngine.youtube) {
-        return YoutubeChannelDetailsPage(
-          channelId: artistId,
-          channelName: artistName,
+        return ArtworkScope(
+          child: YoutubeChannelDetailsPage(
+            channelId: artistId,
+            channelName: artistName,
+            onBack: () => _onSidebarTabSelected(backTab, extra: backExtra),
+            onPlaySong:
+                ({
+                  required String videoId,
+                  required String title,
+                  required String artist,
+                  String thumbnailUrl = '',
+                  String artistId = '',
+                }) async {
+                  await _playYouTubeSelection(
+                    videoId: videoId,
+                    title: title,
+                    artist: artist,
+                    thumbnailUrl: thumbnailUrl,
+                    artistId: artistId,
+                    detachFromQueue: true,
+                  );
+                },
+          ),
+        );
+      }
+
+      return ArtworkScope(
+        child: ArtistDetailsPage(
+          artistId: artistId,
+          artistName: artistName,
+          ytmusicFuture: _ensureYtMusic(),
           onBack: () => _onSidebarTabSelected(backTab, extra: backExtra),
           onPlaySong:
               ({
@@ -1710,65 +2153,41 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   detachFromQueue: true,
                 );
               },
-        );
-      }
-
-      return ArtistDetailsPage(
-        artistId: artistId,
-        artistName: artistName,
-        ytmusicFuture: _ensureYtMusic(),
-        onBack: () => _onSidebarTabSelected(backTab, extra: backExtra),
-        onPlaySong:
-            ({
-              required String videoId,
-              required String title,
-              required String artist,
-              String thumbnailUrl = '',
-              String artistId = '',
-            }) async {
-              await _playYouTubeSelection(
-                videoId: videoId,
-                title: title,
-                artist: artist,
-                thumbnailUrl: thumbnailUrl,
-                artistId: artistId,
-                detachFromQueue: true,
-              );
-            },
-        onOpenAlbum: (albumId, albumTitle, nextArtistId, nextArtistName) {
-          _onSidebarTabSelected(
-            'album_details',
-            extra: {
-              'albumId': albumId,
-              'albumTitle': albumTitle,
-              'artistId': nextArtistId,
-              'artistName': nextArtistName,
-              'backTab': 'artist_details',
-              'backExtra': {
-                'artistId': artistId,
-                'artistName': artistName,
-                'backTab': backTab,
-                'backExtra': backExtra,
+          onOpenAlbum: (albumId, albumTitle, nextArtistId, nextArtistName) {
+            _onSidebarTabSelected(
+              'album_details',
+              extra: {
+                'albumId': albumId,
+                'albumTitle': albumTitle,
+                'artistId': nextArtistId,
+                'artistName': nextArtistName,
+                'backTab': 'artist_details',
+                'backExtra': {
+                  'artistId': artistId,
+                  'artistName': artistName,
+                  'backTab': backTab,
+                  'backExtra': backExtra,
+                },
               },
-            },
-          );
-        },
-        onOpenArtist: (nextArtistId, nextArtistName) {
-          _onSidebarTabSelected(
-            'artist_details',
-            extra: {
-              'artistId': nextArtistId,
-              'artistName': nextArtistName,
-              'backTab': 'artist_details',
-              'backExtra': {
-                'artistId': artistId,
-                'artistName': artistName,
-                'backTab': backTab,
-                'backExtra': backExtra,
+            );
+          },
+          onOpenArtist: (nextArtistId, nextArtistName) {
+            _onSidebarTabSelected(
+              'artist_details',
+              extra: {
+                'artistId': nextArtistId,
+                'artistName': nextArtistName,
+                'backTab': 'artist_details',
+                'backExtra': {
+                  'artistId': artistId,
+                  'artistName': artistName,
+                  'backTab': backTab,
+                  'backExtra': backExtra,
+                },
               },
-            },
-          );
-        },
+            );
+          },
+        ),
       );
     }
 
@@ -1787,60 +2206,87 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         return _buildHomeDashboard();
       }
 
-      return AlbumDetailsPage(
-        albumId: albumId,
-        albumTitle: albumTitle,
-        artistId: artistId,
-        artistName: artistName,
-        ytmusicFuture: _ensureYtMusic(),
-        onBack: () {
-          if (backTab == 'artist_details') {
-            _onSidebarTabSelected('artist_details', extra: backExtra);
-            return;
-          }
-          if (backTab == 'music_search') {
-            _onSidebarTabSelected('music_search', extra: backExtra);
-            return;
-          }
-          _onSidebarTabSelected('home');
-        },
-        onPlaySong:
-            ({
-              required String videoId,
-              required String title,
-              required String artist,
-              String thumbnailUrl = '',
-              String artistId = '',
-            }) async {
-              unawaited(
-                _playYouTubeSelection(
-                  videoId: videoId,
-                  title: title,
-                  artist: artist,
-                  thumbnailUrl: thumbnailUrl,
-                  artistId: artistId,
-                  detachFromQueue: true,
-                ),
-              );
-            },
-        onOpenArtist: (nextArtistId, nextArtistName) {
-          _onSidebarTabSelected(
-            'artist_details',
-            extra: {
-              'artistId': nextArtistId,
-              'artistName': nextArtistName,
-              'backTab': 'album_details',
-              'backExtra': {
-                'albumId': albumId,
-                'albumTitle': albumTitle,
-                'artistId': artistId,
-                'artistName': artistName,
-                'backTab': backTab,
-                'backExtra': backExtra,
+      return ArtworkScope(
+        child: AlbumDetailsPage(
+          albumId: albumId,
+          albumTitle: albumTitle,
+          artistId: artistId,
+          artistName: artistName,
+          ytmusicFuture: _ensureYtMusic(),
+          onBack: () {
+            if (backTab == 'artist_details') {
+              _onSidebarTabSelected('artist_details', extra: backExtra);
+              return;
+            }
+            if (backTab == 'music_search') {
+              _onSidebarTabSelected('music_search', extra: backExtra);
+              return;
+            }
+            if (backTab == 'album_details' && backExtra != null) {
+              _onSidebarTabSelected('album_details', extra: backExtra);
+              return;
+            }
+            _onSidebarTabSelected('home');
+          },
+          onPlaySong:
+              ({
+                required String videoId,
+                required String title,
+                required String artist,
+                String thumbnailUrl = '',
+                String artistId = '',
+              }) async {
+                unawaited(
+                  _playYouTubeSelection(
+                    videoId: videoId,
+                    title: title,
+                    artist: artist,
+                    thumbnailUrl: thumbnailUrl,
+                    artistId: artistId,
+                    detachFromQueue: true,
+                  ),
+                );
               },
-            },
-          );
-        },
+          onOpenArtist: (nextArtistId, nextArtistName) {
+            _onSidebarTabSelected(
+              'artist_details',
+              extra: {
+                'artistId': nextArtistId,
+                'artistName': nextArtistName,
+                'backTab': 'album_details',
+                'backExtra': {
+                  'albumId': albumId,
+                  'albumTitle': albumTitle,
+                  'artistId': artistId,
+                  'artistName': artistName,
+                  'backTab': backTab,
+                  'backExtra': backExtra,
+                },
+              },
+            );
+          },
+          onOpenAlbum:
+              (nextAlbumId, nextAlbumTitle, nextArtistId, nextArtistName) {
+                _onSidebarTabSelected(
+                  'album_details',
+                  extra: {
+                    'albumId': nextAlbumId,
+                    'albumTitle': nextAlbumTitle,
+                    'artistId': nextArtistId,
+                    'artistName': nextArtistName,
+                    'backTab': 'album_details',
+                    'backExtra': {
+                      'albumId': albumId,
+                      'albumTitle': albumTitle,
+                      'artistId': artistId,
+                      'artistName': artistName,
+                      'backTab': backTab,
+                      'backExtra': backExtra,
+                    },
+                  },
+                );
+              },
+        ),
       );
     }
 
@@ -1939,14 +2385,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     _playback.removeListener(_handlePlaybackChanged);
     if (Platform.isWindows) {
       _playback.removeListener(_updateTaskbarThumbnailToolbar);
-      try {
-        WindowsTaskbar.resetThumbnailToolbar();
-      } catch (_) {}
+      unawaited(WindowsTaskbar.resetThumbnailToolbar().catchError((_) {}));
+      _playback.removeListener(_updateMediaControls);
+      _mediaControls?.dispose();
     }
     _settings.removeListener(_handleSettingsChanged);
     _youtubeExplode.close();
     _ytmusic?.close();
     _searchController.dispose();
+    HardwareKeyboard.instance.removeHandler(_handleHomeKeyEvent);
+    _searchFocusNode.dispose();
     _friends.stop();
     super.dispose();
   }
@@ -2384,87 +2832,97 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ? (remoteTrack?['videoId'] as String?)
               : (songPath.startsWith('yt:') ? songPath.substring(3) : null);
 
-          return PlaybackInterface(
-            videoId: currentVideoId,
-            artist: remote != null
-                ? (remoteTrack?['artistName'] as String? ?? '')
-                : playback.artistName,
-            songName: remote != null
-                ? (remoteTrack?['songName'] as String? ?? '')
-                : playback.songName,
-            progress: remote?.position ?? playback.progress,
-            isPlaying: remote?.isPlaying ?? playback.isPlaying,
-            isMuted: playback.isMuted,
-            currentSliderValue: remote != null
-                ? (remote.volume * 100).clamp(0, 100).toDouble()
-                : playback.currentSliderValue,
-            onSeek: (duration) => playback.seekTo(duration),
-            onPlayPauseToggle: _handlePlayPauseToggle,
-            isShuffled: remote?.shuffle ?? playback.isShuffled,
-            repeatMode: remote != null
-                ? PlayerRepeatMode.values.firstWhere(
-                    (mode) => mode.name == remote.repeatMode,
-                    orElse: () => PlayerRepeatMode.off,
-                  )
-                : playback.repeatMode,
-            onPrevious: playback.playPrevious,
-            onForward: playback.playNext,
-            onVolumeChange: (value) => playback.applyVolume(value),
-            duration: remote != null
-                ? Duration(
-                    seconds: remoteTrack?['durationSeconds'] as int? ?? 0,
-                  )
-                : playback.duration,
-            onShuffle: playback.toggleShuffle,
-            onUnshuffle: playback.toggleShuffle,
-            onCycleRepeat: playback.cycleRepeatMode,
-            queue: remote != null ? remote.queue : playback.queue,
-            onQueuePressed: () => _openQueueSheet(context),
-            onLyricsPressed:
-                (remote != null ||
-                    (playback.currentYouTubeVideoId ?? '').isEmpty)
-                ? null
-                : () => _openLyricsSheet(context),
-            onArtistTap: (artistId == null || artistId.isEmpty)
-                ? null
-                : () => _onSidebarTabSelected(
-                    'artist_details',
-                    extra: {
-                      'artistId': artistId,
-                      'artistName': remote != null
-                          ? (remoteTrack?['artistName'] as String? ?? '')
-                          : playback.artistName,
-                      'backTab': _selectedTab,
-                      'backExtra': _selectedTabExtra,
-                    },
-                  ),
-            onSleepTimerPressed: remote != null
-                ? null
-                : () => showSleepTimerDialog(context),
-            onSharePressed:
-                (remote != null ||
-                    (playback.currentYouTubeVideoId ?? '').isEmpty)
-                ? null
-                : () => ShareLinkService.shareSong(
-                    context,
-                    playback.currentYouTubeVideoId!,
-                  ),
-            onSharePlaylistPressed:
-                (remote != null ||
-                    playback.sourcePlaylistId == null ||
-                    playback.isSourcePlaylistPrivate)
-                ? null
-                : () => ShareLinkService.sharePlaylist(
-                    context,
-                    playback.sourcePlaylistId!,
-                  ),
-            hasSleepTimer: playback.hasSleepTimer,
+          final artworkColors = context.select<SettingsProvider, bool>(
+            (s) => s.artworkColors,
+          );
+          final coverUrl = artworkColors && (currentVideoId ?? '').isNotEmpty
+              ? 'https://i.ytimg.com/vi/$currentVideoId/mqdefault.jpg'
+              : null;
+
+          return ArtworkTheme(
+            imageUrl: coverUrl,
+            child: PlaybackInterface(
+              tinted: coverUrl != null,
+              videoId: currentVideoId,
+              artist: remote != null
+                  ? (remoteTrack?['artistName'] as String? ?? '')
+                  : playback.artistName,
+              songName: remote != null
+                  ? (remoteTrack?['songName'] as String? ?? '')
+                  : playback.songName,
+              progress: remote?.position ?? playback.progress,
+              isPlaying: remote?.isPlaying ?? playback.isPlaying,
+              isMuted: playback.isMuted,
+              currentSliderValue: remote != null
+                  ? (remote.volume * 100).clamp(0, 100).toDouble()
+                  : playback.currentSliderValue,
+              onSeek: (duration) => playback.seekTo(duration),
+              onPlayPauseToggle: _handlePlayPauseToggle,
+              isShuffled: remote?.shuffle ?? playback.isShuffled,
+              repeatMode: remote != null
+                  ? PlayerRepeatMode.values.firstWhere(
+                      (mode) => mode.name == remote.repeatMode,
+                      orElse: () => PlayerRepeatMode.off,
+                    )
+                  : playback.repeatMode,
+              onPrevious: playback.playPrevious,
+              onForward: playback.playNext,
+              onVolumeChange: (value) => playback.applyVolume(value),
+              duration: remote != null
+                  ? Duration(
+                      seconds: remoteTrack?['durationSeconds'] as int? ?? 0,
+                    )
+                  : playback.duration,
+              onShuffle: playback.toggleShuffle,
+              onUnshuffle: playback.toggleShuffle,
+              onCycleRepeat: playback.cycleRepeatMode,
+              queue: remote != null ? remote.queue : playback.queue,
+              onQueuePressed: () => _openQueueSheet(context),
+              onLyricsPressed:
+                  (remote != null ||
+                      (playback.currentYouTubeVideoId ?? '').isEmpty)
+                  ? null
+                  : () => _openLyricsSheet(context),
+              onArtistTap: (artistId == null || artistId.isEmpty)
+                  ? null
+                  : () => _onSidebarTabSelected(
+                      'artist_details',
+                      extra: {
+                        'artistId': artistId,
+                        'artistName': remote != null
+                            ? (remoteTrack?['artistName'] as String? ?? '')
+                            : playback.artistName,
+                        'backTab': _selectedTab,
+                        'backExtra': _selectedTabExtra,
+                      },
+                    ),
+              onSleepTimerPressed: remote != null
+                  ? null
+                  : () => showSleepTimerDialog(context),
+              onSharePressed:
+                  (remote != null ||
+                      (playback.currentYouTubeVideoId ?? '').isEmpty)
+                  ? null
+                  : () => ShareLinkService.shareSong(
+                      context,
+                      playback.currentYouTubeVideoId!,
+                    ),
+              onSharePlaylistPressed:
+                  (remote != null ||
+                      playback.sourcePlaylistId == null ||
+                      playback.isSourcePlaylistPrivate)
+                  ? null
+                  : () => ShareLinkService.sharePlaylist(
+                      context,
+                      playback.sourcePlaylistId!,
+                    ),
+              hasSleepTimer: playback.hasSleepTimer,
+            ),
           );
         },
       ),
       body: Focus(
         autofocus: true,
-        onKeyEvent: _handleHomeKeyEvent,
         child: Row(
           children: [
             Align(
@@ -2546,14 +3004,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     controls: NoVideoControls,
                   ),
                 ),
-                onOpenFullscreenVideo: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => FullscreenVideoPage(
-                      loadAvailableHeights: _availableVideoHeights,
-                    ),
-                    fullscreenDialog: true,
-                  ),
-                ),
+                onOpenFullscreenVideo: _openFullscreenVideo,
               ),
             ),
             Padding(padding: EdgeInsets.all(10)),
@@ -2584,6 +3035,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                   height: 45,
                                   child: TextField(
                                     controller: _searchController,
+                                    focusNode: _searchFocusNode,
                                     textInputAction: TextInputAction.search,
                                     onSubmitted: (_) => _submitSearch(),
                                     decoration: InputDecoration(
@@ -2619,6 +3071,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                       suffixIcon: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
+                                          ListenableBuilder(
+                                            listenable: _searchFocusNode,
+                                            builder: (context, _) =>
+                                                _searchFocusNode.hasFocus
+                                                ? const SizedBox.shrink()
+                                                : const _SearchKeyHint(),
+                                          ),
                                           if (_recentSearches.isNotEmpty)
                                             PopupMenuButton<String>(
                                               tooltip: '',
@@ -2735,7 +3194,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                     return CircleAvatar(
                                       radius: 20,
                                       backgroundImage: showPhoto
-                                          ? NetworkImage(photoUrl)
+                                          ? CachedImage.provider(photoUrl)
                                           : null,
                                       onBackgroundImageError: showPhoto
                                           ? (error, stackTrace) {
@@ -2814,11 +3273,46 @@ class _VideoPreviewFallbackThumb extends StatelessWidget {
     }
     return ColoredBox(
       color: Colors.black,
-      child: Image.network(
+      child: CachedImage.network(
         'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
         fit: BoxFit.cover,
         errorBuilder: (context, error, stackTrace) =>
             const ColoredBox(color: Colors.black),
+      ),
+    );
+  }
+}
+
+class _SearchKeyHint extends StatelessWidget {
+  const _SearchKeyHint();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.only(right: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(6),
+        border: Border(
+          top: BorderSide(
+            color: colors.onSurfaceVariant.withValues(alpha: 0.5),
+          ),
+          left: BorderSide(
+            color: colors.onSurfaceVariant.withValues(alpha: 0.5),
+          ),
+          right: BorderSide(
+            color: colors.onSurfaceVariant.withValues(alpha: 0.5),
+          ),
+          bottom: BorderSide(
+            color: colors.onSurfaceVariant.withValues(alpha: 0.5),
+            width: 2.5,
+          ),
+        ),
+      ),
+      child: Text(
+        'Ctrl F',
+        style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11.5),
       ),
     );
   }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:phamijam/providers/playlist_pin_provider.dart';
 import 'package:phamijam/providers/settings_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class QuickAccessRow extends StatelessWidget {
   const QuickAccessRow({
@@ -137,7 +138,7 @@ class _QuickTile extends StatelessWidget {
                         color: colorScheme.primary.withValues(alpha: 0.2),
                         child: Icon(fallbackIcon, color: colorScheme.primary),
                       )
-                    : Image.network(
+                    : CachedImage.network(
                         entry.coverUrl,
                         fit: BoxFit.cover,
                         cacheWidth: 128,

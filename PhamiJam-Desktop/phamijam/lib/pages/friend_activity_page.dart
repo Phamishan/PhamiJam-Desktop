@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:phamijam/widgets/loading_skeletons.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:phamijam/components/app_flushbar.dart';
@@ -10,6 +11,7 @@ import 'package:phamijam/services/friend_activity_service.dart';
 import 'package:provider/provider.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/artist_name.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class FriendActivityPage extends StatefulWidget {
   const FriendActivityPage({super.key, this.onTabSelected});
@@ -132,7 +134,11 @@ class _FriendActivityPageState extends State<FriendActivityPage> {
 
   Widget _buildBody(ColorScheme colorScheme) {
     if (_loading && _items == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const TrackListSkeleton(
+        count: 10,
+        scrollable: true,
+        padding: EdgeInsets.all(16),
+      );
     }
     if (_error != null) {
       return Center(
@@ -204,7 +210,7 @@ class _FriendActivityTile extends StatelessWidget {
                   backgroundColor: colorScheme.primary,
                   backgroundImage:
                       (friend.photoUrl != null && friend.photoUrl!.isNotEmpty)
-                      ? NetworkImage(friend.photoUrl!)
+                      ? CachedImage.provider(friend.photoUrl!)
                       : null,
                   child: (friend.photoUrl == null || friend.photoUrl!.isEmpty)
                       ? Icon(Icons.person_rounded, color: colorScheme.onPrimary)
@@ -241,7 +247,7 @@ class _FriendActivityTile extends StatelessWidget {
                   height: 36,
                   child: event.thumbnailUrl.isEmpty
                       ? Container(color: colorScheme.surfaceContainerHigh)
-                      : Image.network(
+                      : CachedImage.network(
                           event.thumbnailUrl,
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => Container(

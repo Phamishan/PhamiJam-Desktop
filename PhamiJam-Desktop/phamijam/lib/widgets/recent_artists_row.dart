@@ -3,6 +3,7 @@ import 'package:phamijam/models/play_event.dart';
 import 'package:phamijam/services/youtube_channel_service.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/artist_name.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class _RecentArtist {
   final String channelId;
@@ -152,7 +153,7 @@ class _RecentArtistCardState extends State<_RecentArtistCard> {
                 child: AspectRatio(
                   aspectRatio: 1,
                   child: widget.thumbnailUrl.isNotEmpty
-                      ? Image.network(
+                      ? CachedImage.network(
                           widget.thumbnailUrl,
                           cacheWidth: 216,
                           cacheHeight: 216,

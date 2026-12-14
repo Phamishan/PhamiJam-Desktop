@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:phamijam/services/profile_service.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class SearchProfilesPage extends StatefulWidget {
   const SearchProfilesPage({super.key, this.onTabSelected});
@@ -29,10 +30,7 @@ class _SearchProfilesPageState extends State<SearchProfilesPage> {
 
   void _onChanged(String value) {
     _debounce?.cancel();
-    _debounce = Timer(
-      const Duration(milliseconds: 300),
-      () => _search(value),
-    );
+    _debounce = Timer(const Duration(milliseconds: 300), () => _search(value));
   }
 
   Future<void> _search(String value) async {
@@ -122,8 +120,7 @@ class _SearchProfilesPageState extends State<SearchProfilesPage> {
                   final result = _results[index];
                   final profile = result.profile;
                   final displayName =
-                      (profile.displayNameOverride?.trim().isNotEmpty ??
-                          false)
+                      (profile.displayNameOverride?.trim().isNotEmpty ?? false)
                       ? profile.displayNameOverride!.trim()
                       : 'PhamiJam User';
                   return ListTile(
@@ -133,7 +130,7 @@ class _SearchProfilesPageState extends State<SearchProfilesPage> {
                       backgroundImage:
                           (profile.avatarUrl != null &&
                               profile.avatarUrl!.isNotEmpty)
-                          ? NetworkImage(profile.avatarUrl!)
+                          ? CachedImage.provider(profile.avatarUrl!)
                           : null,
                       child:
                           (profile.avatarUrl == null ||

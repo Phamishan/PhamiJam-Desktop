@@ -9,6 +9,7 @@
 
 #include <memory>
 
+#include "media_controls.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -38,6 +39,9 @@ class FlutterWindow : public Win32Window {
       deep_link_channel_;
   std::unique_ptr<flutter::EventSink<flutter::EncodableValue>>
       deep_link_event_sink_;
+
+  // Media keys and the Windows media flyout.
+  std::unique_ptr<MediaControls> media_controls_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

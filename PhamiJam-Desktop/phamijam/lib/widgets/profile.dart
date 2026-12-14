@@ -11,6 +11,7 @@ import 'package:phamijam/services/share_link_service.dart';
 import 'package:phamijam/widgets/profile_grid/profile_grid_view.dart';
 import 'package:provider/provider.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key, this.onTabSelected});
@@ -221,7 +222,7 @@ class _ProfileHeader extends StatelessWidget {
             radius: 28,
             backgroundColor: colorScheme.primary,
             backgroundImage: profileProvider.effectivePhotoUrl != null
-                ? NetworkImage(profileProvider.effectivePhotoUrl!)
+                ? CachedImage.provider(profileProvider.effectivePhotoUrl!)
                 : null,
             child: profileProvider.effectivePhotoUrl == null
                 ? Icon(

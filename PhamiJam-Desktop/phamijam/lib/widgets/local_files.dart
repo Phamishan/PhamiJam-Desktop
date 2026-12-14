@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:phamijam/widgets/loading_skeletons.dart';
+import 'package:phamijam/widgets/motion.dart';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
@@ -523,7 +525,11 @@ class _LocalFilesPageState extends State<LocalFilesPage> {
     );
 
     if (_isLoadingPlaylists) {
-      return const Center(child: CircularProgressIndicator());
+      return const TrackListSkeleton(
+        count: 10,
+        scrollable: true,
+        padding: EdgeInsets.all(16),
+      );
     }
 
     return Column(
@@ -800,7 +806,11 @@ class _LocalFilesPageState extends State<LocalFilesPage> {
 
   Widget _buildDriveList(ColorScheme colorScheme, String? currentSongPath) {
     if (_isLoadingDriveSongs) {
-      return const Center(child: CircularProgressIndicator());
+      return const TrackListSkeleton(
+        count: 10,
+        scrollable: true,
+        padding: EdgeInsets.all(16),
+      );
     }
     if (_driveError != null) {
       return Center(
@@ -917,12 +927,15 @@ class _LocalFilesPageState extends State<LocalFilesPage> {
                           onPressed: () => context
                               .read<LikedSongsProvider>()
                               .toggleLike(song),
-                          icon: Icon(
-                            isLiked
-                                ? Icons.favorite_rounded
-                                : Icons.favorite_border_rounded,
-                            color: colorScheme.onSurface,
-                            size: 20,
+                          icon: PopOnChange(
+                            trigger: isLiked,
+                            child: Icon(
+                              isLiked
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              color: colorScheme.onSurface,
+                              size: 20,
+                            ),
                           ),
                           splashRadius: 18,
                         ),

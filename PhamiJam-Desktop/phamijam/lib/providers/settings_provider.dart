@@ -15,6 +15,7 @@ const String _discordRichPresenceEnabledKey =
 const String _crossfadeEnabledKey = 'phamijam.crossfade_enabled';
 const String _crossfadeDurationMsKey = 'phamijam.crossfade_duration_ms';
 const String _showActivityEnabledKey = 'phamijam.show_activity_enabled';
+const String _artworkColorsKey = 'phamijam.artwork_colors';
 
 enum SearchEngine {
   youtubeMusic,
@@ -35,13 +36,14 @@ class SettingsProvider extends ChangeNotifier {
   bool _crossfadeEnabled = false;
   int _crossfadeDurationMs = 4000;
   bool _showActivityEnabled = true;
-
+  bool _artworkColors = true;
   bool get suggestRemovingSkippedSongs => _suggestRemovingSkippedSongs;
   SearchEngine get searchEngine => _searchEngine;
   bool get autoplayEnabled => _autoplayEnabled;
   bool get discordRichPresenceEnabled => _discordRichPresenceEnabled;
   bool get crossfadeEnabled => _crossfadeEnabled;
   bool get showActivityEnabled => _showActivityEnabled;
+  bool get artworkColors => _artworkColors;
   int get crossfadeDurationMs => _crossfadeDurationMs;
   Duration get crossfadeDuration =>
       Duration(milliseconds: _crossfadeDurationMs);
@@ -85,6 +87,7 @@ class SettingsProvider extends ChangeNotifier {
     if (savedShowActivity != null) {
       _showActivityEnabled = savedShowActivity;
     }
+    _artworkColors = prefs.getBool(_artworkColorsKey) ?? true;
     notifyListeners();
   }
 
@@ -119,6 +122,15 @@ class SettingsProvider extends ChangeNotifier {
       await prefs.setBool(_showActivityEnabledKey, previous);
       rethrow;
     }
+  }
+
+  Future<void> setArtworkColors(bool value) async {
+    if (value == _artworkColors) return;
+    Log.i('settings', 'artwork colors -> $value');
+    _artworkColors = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_artworkColorsKey, value);
   }
 
   Future<void> setAutoplayEnabled(bool value) async {

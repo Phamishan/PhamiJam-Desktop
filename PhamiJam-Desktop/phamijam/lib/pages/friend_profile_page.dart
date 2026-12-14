@@ -13,6 +13,7 @@ import 'package:phamijam/widgets/profile_grid/profile_grid_view.dart';
 import 'package:provider/provider.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/artist_name.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class FriendProfilePage extends StatelessWidget {
   const FriendProfilePage({super.key, required this.uid, this.onTabSelected});
@@ -152,7 +153,7 @@ class _FriendHeader extends StatelessWidget {
                       backgroundColor: colorScheme.primary,
                       backgroundImage:
                           (avatarUrl != null && avatarUrl.isNotEmpty)
-                          ? NetworkImage(avatarUrl)
+                          ? CachedImage.provider(avatarUrl)
                           : null,
                       child: (avatarUrl == null || avatarUrl.isEmpty)
                           ? Icon(

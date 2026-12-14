@@ -6,6 +6,7 @@ import 'package:phamijam/services/listening_history_service.dart';
 import 'package:phamijam/services/wrapped_stats.dart';
 import 'package:phamijam/widgets/profile_grid/tiles/private_tile_placeholder.dart';
 import 'package:provider/provider.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class TopTracksTile extends StatelessWidget {
   const TopTracksTile({super.key, required this.profileUid});
@@ -72,7 +73,7 @@ class TopTracksTile extends StatelessWidget {
                                 ? ColoredBox(
                                     color: colorScheme.surfaceContainerHighest,
                                   )
-                                : Image.network(
+                                : CachedImage.network(
                                     track.thumbnailUrl,
                                     fit: BoxFit.cover,
                                     errorBuilder: (_, _, _) => ColoredBox(

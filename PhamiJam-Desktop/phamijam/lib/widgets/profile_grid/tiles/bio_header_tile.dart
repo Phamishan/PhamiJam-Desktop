@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:phamijam/models/user_profile.dart';
 import 'package:phamijam/services/profile_service.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class BioHeaderTile extends StatelessWidget {
   const BioHeaderTile({super.key, required this.profileUid});
@@ -28,7 +29,7 @@ class BioHeaderTile extends StatelessWidget {
                 radius: 26,
                 backgroundColor: colorScheme.primary,
                 backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
-                    ? NetworkImage(avatarUrl)
+                    ? CachedImage.provider(avatarUrl)
                     : null,
                 child: (avatarUrl == null || avatarUrl.isEmpty)
                     ? Icon(Icons.person_rounded, color: colorScheme.onPrimary)

@@ -45,7 +45,9 @@ class AppAudioPlayer {
     String url, {
     Map<String, String>? headers,
     Duration? start,
+    String? externalAudioUrl,
   }) async {
+    await _setExternalAudio(externalAudioUrl);
     await _player.open(
       Media(url, httpHeaders: headers, start: start),
       play: false,
@@ -53,7 +55,22 @@ class AppAudioPlayer {
   }
 
   Future<void> setFilePath(String path, {Duration? start}) async {
+    await _setExternalAudio(null);
     await _player.open(Media(path, start: start), play: false);
+  }
+
+  Future<void> _setExternalAudio(String? url) async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) {
+      if (url != null) {
+        throw UnsupportedError('external audio needs the native player');
+      }
+      return;
+    }
+    if (url != null && url.contains(';')) {
+      throw ArgumentError.value(url, 'url', 'contains a list separator');
+    }
+    await platform.setProperty('audio-files', url ?? '');
   }
 
   Duration get currentDuration => _player.state.duration;

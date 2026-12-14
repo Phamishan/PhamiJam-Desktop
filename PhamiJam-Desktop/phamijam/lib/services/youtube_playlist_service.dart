@@ -472,16 +472,15 @@ class YoutubePlaylistService {
     return missing;
   }
 
-  static Future<Map<String, int>> fetchVideoViewCounts(
-    List<String> videoIds,
-  ) async {
-    final counts = <String, int>{};
+  static Future<Map<String, ({int views, int durationSeconds})>>
+  fetchVideoStats(List<String> videoIds) async {
+    final stats = <String, ({int views, int durationSeconds})>{};
     for (var i = 0; i < videoIds.length; i += 50) {
       final end = i + 50 > videoIds.length ? videoIds.length : i + 50;
       final uri = Uri.parse('https://www.googleapis.com/youtube/v3/videos')
           .replace(
             queryParameters: {
-              'part': 'statistics',
+              'part': 'statistics,contentDetails',
               'id': videoIds.sublist(i, end).join(','),
             },
           );
@@ -493,13 +492,20 @@ class YoutubePlaylistService {
       for (final item in (data['items'] as List? ?? const [])) {
         if (item is! Map) continue;
         final id = item['id'];
-        final views = int.tryParse(
-          ((item['statistics'] as Map?)?['viewCount'] ?? '').toString(),
+        if (id is! String) continue;
+        final views =
+            int.tryParse(
+              ((item['statistics'] as Map?)?['viewCount'] ?? '').toString(),
+            ) ??
+            0;
+        final iso = (item['contentDetails'] as Map?)?['duration'];
+        stats[id] = (
+          views: views,
+          durationSeconds: iso is String ? _parseIso8601Duration(iso) : 0,
         );
-        if (id is String && views != null) counts[id] = views;
       }
     }
-    return counts;
+    return stats;
   }
 
   static Future<int> fetchVideoDurationSeconds(String videoId) async {

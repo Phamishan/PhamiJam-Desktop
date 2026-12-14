@@ -9,6 +9,7 @@ import 'package:phamijam/services/presence_service.dart';
 import 'package:provider/provider.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/artist_name.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class FriendsPage extends StatelessWidget {
   const FriendsPage({super.key, this.onTabSelected});
@@ -136,7 +137,7 @@ class _Avatar extends StatelessWidget {
     final avatar = CircleAvatar(
       backgroundColor: colorScheme.primary,
       backgroundImage: (photoUrl != null && photoUrl!.isNotEmpty)
-          ? NetworkImage(photoUrl!)
+          ? CachedImage.provider(photoUrl!)
           : null,
       child: (photoUrl == null || photoUrl!.isEmpty)
           ? Icon(Icons.person_rounded, color: colorScheme.onPrimary)

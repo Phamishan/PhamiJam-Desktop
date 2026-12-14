@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:phamijam/services/profile_service.dart';
 import 'package:phamijam/services/youtube_playlist_service.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/widgets/cached_image.dart';
 
 class FeaturedPlaylistsTile extends StatelessWidget {
   const FeaturedPlaylistsTile({
@@ -100,7 +101,7 @@ class FeaturedPlaylistsTile extends StatelessWidget {
                                           color: colorScheme
                                               .surfaceContainerHighest,
                                         )
-                                      : Image.network(
+                                      : CachedImage.network(
                                           thumbnailUrl,
                                           fit: BoxFit.cover,
                                           errorBuilder: (_, _, _) => ColoredBox(
