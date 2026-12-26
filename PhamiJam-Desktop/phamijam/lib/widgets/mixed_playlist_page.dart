@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'package:phamijam/widgets/like_menu_item.dart';
 import 'package:phamijam/widgets/loading_skeletons.dart';
 import 'package:phamijam/widgets/motion.dart';
 import 'dart:math';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:phamijam/widgets/floating_player_inset.dart';
+import 'package:phamijam/widgets/page_design.dart';
 import 'package:flutter/material.dart';
+import 'package:phamijam/widgets/app_menu_item.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:http/http.dart' as http;
 import 'package:phamijam/components/add_to_playlist_dialog.dart';
@@ -30,17 +34,23 @@ import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/unavailable_songs_service.dart';
 import 'package:phamijam/widgets/cached_image.dart';
 
-enum _MixedSort { custom, titleAz, artistAz, durationShort, durationLong }
+enum _MixedSort {
+  custom,
+  dateAddedNewest,
+  dateAddedOldest,
+  durationShort,
+  durationLong,
+}
 
 extension on _MixedSort {
   String get label {
     switch (this) {
       case _MixedSort.custom:
         return 'Playlist order';
-      case _MixedSort.titleAz:
-        return 'Title (A–Z)';
-      case _MixedSort.artistAz:
-        return 'Artist (A–Z)';
+      case _MixedSort.dateAddedNewest:
+        return 'Recently added';
+      case _MixedSort.dateAddedOldest:
+        return 'Oldest added';
       case _MixedSort.durationShort:
         return 'Duration (shortest first)';
       case _MixedSort.durationLong:
@@ -50,9 +60,15 @@ extension on _MixedSort {
 }
 
 class MixedPlaylistPage extends StatefulWidget {
-  const MixedPlaylistPage({super.key, required this.playlistId, this.onBack});
+  const MixedPlaylistPage({
+    super.key,
+    required this.playlistId,
+    this.onBack,
+    this.autoplay = false,
+  });
 
   final String playlistId;
+  final bool autoplay;
   final VoidCallback? onBack;
 
   @override
@@ -61,6 +77,7 @@ class MixedPlaylistPage extends StatefulWidget {
 
 class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
   late final PlaybackModel _playback;
+  bool _pendingAutoplay = false;
   StreamSubscription<Map<String, dynamic>?>? _subscription;
   StreamSubscription<Map<String, String>>? _coverSubscription;
   String? _customCoverUrl;
@@ -101,6 +118,7 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
   @override
   void initState() {
     super.initState();
+    _pendingAutoplay = widget.autoplay;
     _restoreSort();
     _playback = context.read<PlaybackModel>();
     UnavailableSongs.instance.ensureLoaded();
@@ -130,6 +148,10 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
           _loading = false;
         });
         if (playlist != null) unawaited(_repairMissingDetails(playlist));
+        if (playlist != null && _pendingAutoplay) {
+          _pendingAutoplay = false;
+          unawaited(_playOrPause(false, _playback.isShuffled));
+        }
       },
       onError: (_) {
         if (!mounted) return;
@@ -335,6 +357,7 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
           tracks.map(_queueItem).toList(),
           startIndex: index,
         );
+        _playback.rememberQueuePlaylist('mixed-${widget.playlistId}');
         _playback.setQueueHandlers(
           playAtSourceIndex: (sourceIndex) async {
             if (sourceIndex < 0 || sourceIndex >= tracks.length) return;
@@ -673,20 +696,26 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
         return title.contains(query) || artist.contains(query);
       }).toList();
     }
-    int byText(
-      String key,
+    int addedAt(MapEntry<int, Map<String, dynamic>> entry) {
+      final stamp = entry.value[mixedAddedAtField];
+      return stamp is int ? stamp : entry.key;
+    }
+
+    int byAdded(
       MapEntry<int, Map<String, dynamic>> a,
       MapEntry<int, Map<String, dynamic>> b,
-    ) => ((a.value[key] as String?) ?? '').toLowerCase().compareTo(
-      ((b.value[key] as String?) ?? '').toLowerCase(),
-    );
+    ) {
+      final byDate = addedAt(a).compareTo(addedAt(b));
+      return byDate != 0 ? byDate : a.key.compareTo(b.key);
+    }
+
     switch (_sort) {
       case _MixedSort.custom:
         break;
-      case _MixedSort.titleAz:
-        entries.sort((a, b) => byText('title', a, b));
-      case _MixedSort.artistAz:
-        entries.sort((a, b) => byText('artist', a, b));
+      case _MixedSort.dateAddedNewest:
+        entries.sort((a, b) => byAdded(b, a));
+      case _MixedSort.dateAddedOldest:
+        entries.sort(byAdded);
       case _MixedSort.durationShort:
         entries.sort(
           (a, b) => _durationSecondsOf(
@@ -740,6 +769,9 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
     );
   }
 
+  String get _description =>
+      ((_playlist?['description'] as String?) ?? '').trim();
+
   Widget _buildMetadataRow(List<Map<String, dynamic>> tracks) {
     final colorScheme = Theme.of(context).colorScheme;
     final totalSeconds = tracks.fold<int>(
@@ -778,21 +810,19 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
             color: colorScheme.primary,
           ),
         ),
-        IconButton(
-          onPressed: _playback.toggleShuffle,
-          icon: Icon(
-            isShuffled ? Icons.shuffle_on_rounded : Icons.shuffle_rounded,
-            color: colorScheme.primary,
-          ),
+        const SizedBox(width: 4),
+        ShuffleButton(
+          dense: true,
+          active: isShuffled,
+          onTap: _playback.toggleShuffle,
         ),
-        IconButton(
-          onPressed: _playback.cycleRepeatMode,
-          icon: Icon(switch (repeatMode) {
-            PlayerRepeatMode.off => Icons.repeat_rounded,
-            PlayerRepeatMode.all => Icons.repeat_on_rounded,
-            PlayerRepeatMode.one => Icons.repeat_one_on_rounded,
-          }, color: colorScheme.primary),
+        const SizedBox(width: 6),
+        RepeatButton(
+          dense: true,
+          mode: repeatMode,
+          onTap: _playback.cycleRepeatMode,
         ),
+        const SizedBox(width: 4),
         if (tracks.any(_isYoutube)) _buildDownloadAllButton(tracks),
       ],
     );
@@ -892,34 +922,37 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
           ),
         ),
         const SizedBox(width: 8),
-        PopupMenuButton<_MixedSort>(
-          tooltip: '',
-          initialValue: _sort,
-          onSelected: _selectSort,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          icon: Icon(
-            _sort == _MixedSort.custom
-                ? Icons.sort_rounded
-                : Icons.filter_list_rounded,
-            color: _sort == _MixedSort.custom
-                ? colorScheme.onSurfaceVariant
-                : colorScheme.primary,
-          ),
-          itemBuilder: (context) => [
-            for (final option in _MixedSort.values)
-              PopupMenuItem(
-                value: option,
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: option == _sort
-                      ? Icon(Icons.check_rounded, color: colorScheme.primary)
-                      : const SizedBox(width: 24),
-                  title: Text(option.label),
+        NoSelectedMenuFill(
+          child: PopupMenuButton<_MixedSort>(
+            tooltip: '',
+            initialValue: _sort,
+            onSelected: _selectSort,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            icon: Icon(
+              _sort == _MixedSort.custom
+                  ? Icons.sort_rounded
+                  : Icons.filter_list_rounded,
+              color: _sort == _MixedSort.custom
+                  ? colorScheme.onSurfaceVariant
+                  : colorScheme.primary,
+            ),
+            itemBuilder: (context) => [
+              for (final option in _MixedSort.values)
+                AppMenuItem(
+                  value: option,
+                  selected: option == _sort,
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: option == _sort
+                        ? Icon(Icons.check_rounded, color: colorScheme.primary)
+                        : const SizedBox(width: 24),
+                    title: Text(option.label),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ],
     );
@@ -979,6 +1012,7 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
               label: const Text('Add to queue'),
             ),
           ],
+          if (isYoutube) likeMenuItem(context, videoId),
           MenuItem<String>(
             value: 'add_to_playlist',
             icon: const Icon(Icons.playlist_add_rounded),
@@ -1020,6 +1054,15 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
             _playback.addToQueue(_queueItem(track));
           case 'add_to_queue':
             _playback.appendToQueue(_queueItem(track));
+          case kToggleLikeMenuValue:
+            toggleLikeFromMenu(
+              context,
+              videoId: videoId,
+              title: title,
+              artist: artist,
+              artistId: track['artistId'] as String?,
+              thumbnailUrl: thumbnailUrl,
+            );
           case 'add_to_playlist':
             showAddSongsToPlaylistDialog(context, songs: [_songMap(track)]);
           case 'download':
@@ -1272,6 +1315,15 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
                     ),
                   ],
           ),
+          if (_description.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              _description,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: colorScheme.onSurfaceVariant),
+            ),
+          ],
           const SizedBox(height: 8),
           _buildMetadataRow(tracks),
           if (tracks.isNotEmpty) ...[
@@ -1318,7 +1370,7 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
                 ? Center(
                     child: Text(
                       'No songs yet. Add songs from a YouTube playlist, '
-                      'Google Drive or Local Files using "Add to playlist".',
+                      'Google Drive using "Add to playlist".',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: colorScheme.onSurfaceVariant),
                     ),
@@ -1335,6 +1387,9 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
                   )
                 : canReorder
                 ? ReorderableListView.builder(
+                    padding: EdgeInsets.only(
+                      bottom: FloatingPlayerInset.of(context),
+                    ),
                     buildDefaultDragHandles: false,
                     itemCount: visible.length,
                     onReorderItem: _onReorder,
@@ -1354,6 +1409,9 @@ class _MixedPlaylistPageState extends State<MixedPlaylistPage> {
                     ),
                   )
                 : ListView.separated(
+                    padding: EdgeInsets.only(
+                      bottom: FloatingPlayerInset.of(context),
+                    ),
                     itemCount: visible.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (context, index) => Builder(

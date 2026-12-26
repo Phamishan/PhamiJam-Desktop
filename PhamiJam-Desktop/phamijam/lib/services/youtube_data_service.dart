@@ -115,10 +115,7 @@ class YoutubeDataService {
 
   static Future<Map<String, dynamic>?> fetchVideoById(String videoId) async {
     if (videoId.isEmpty) return null;
-    final data = await _get('videos', {
-      'part': 'snippet',
-      'id': videoId,
-    });
+    final data = await _get('videos', {'part': 'snippet', 'id': videoId});
     final items = data['items'] as List? ?? [];
     if (items.isEmpty) return null;
 

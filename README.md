@@ -178,6 +178,26 @@
   - Redesigned Shuffle and repeat buttons
   - Fixed YouTube playback
   - Fixed some artists not showing their popular songs
+- 1.3.2 - 22/12/2026
+  - Redesigned the whole app
+  - Added Repeat this song X times
+  - Added "Add to Liked Songs" to the song menu
+  - Fixed autoplay
+  - Added connected status for Google Drive folder in Settings
+  - Fixed lyrics
+  - Fixed recently added songs filter
+  - Fixed how menus look when pressing an option
+  - Fixed the play button not being centred above the timeline
+  - Replaced Local files with a Google Drive page
+  - Added a Discover tab
+  - Added importing Spotify playlists by link in the library (needs testing)
+  - Redesigned Jamstats ✨
+  - Added "Edit" to Google Drive songs
+  - Fixed black bars on some song covers
+  - Redesigned the queue and lyrics
+  - Added search to Liked Songs
+  - Hover the volume button to adjust (when window is small)
+  - PhamiJam opens again by itself after an update
 
 ## Screenshots:
 

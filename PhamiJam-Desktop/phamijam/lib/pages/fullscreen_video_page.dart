@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:phamijam/widgets/repeat_count_menu.dart';
+import 'package:phamijam/widgets/page_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -287,18 +289,18 @@ class _FullscreenVideoPageState extends State<FullscreenVideoPage> {
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    IconButton(
-                                      onPressed: () {
-                                        _keepAlive();
-                                        playback.toggleShuffle();
-                                      },
-                                      icon: Icon(
-                                        Icons.shuffle_rounded,
-                                        color: playback.isShuffled
-                                            ? Colors.white
-                                            : Colors.white54,
+                                    _overVideo(
+                                      context,
+                                      ShuffleButton(
+                                        dense: true,
+                                        active: playback.isShuffled,
+                                        onTap: () {
+                                          _keepAlive();
+                                          playback.toggleShuffle();
+                                        },
                                       ),
                                     ),
+                                    const SizedBox(width: 4),
                                     IconButton(
                                       onPressed: () {
                                         _keepAlive();
@@ -344,21 +346,26 @@ class _FullscreenVideoPageState extends State<FullscreenVideoPage> {
                                         color: Colors.white,
                                       ),
                                     ),
-                                    IconButton(
-                                      onPressed: () {
-                                        _keepAlive();
-                                        playback.cycleRepeatMode();
-                                      },
-                                      icon: Icon(
-                                        playback.repeatMode ==
-                                                PlayerRepeatMode.one
-                                            ? Icons.repeat_one_rounded
-                                            : Icons.repeat_rounded,
-                                        color:
-                                            playback.repeatMode ==
-                                                PlayerRepeatMode.off
-                                            ? Colors.white54
-                                            : Colors.white,
+                                    const SizedBox(width: 4),
+                                    _overVideo(
+                                      context,
+                                      RepeatCountTarget(
+                                        activeTotal: playback.repeatCountTotal,
+                                        activeCurrent:
+                                            playback.repeatCountCurrent,
+                                        onRepeat: (times) {
+                                          _keepAlive();
+                                          playback.repeatCurrentTrack(times);
+                                        },
+                                        onCancel: playback.cancelRepeatCount,
+                                        child: RepeatButton(
+                                          dense: true,
+                                          mode: playback.repeatMode,
+                                          onTap: () {
+                                            _keepAlive();
+                                            playback.cycleRepeatMode();
+                                          },
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -438,4 +445,18 @@ String qualityLabel(int height) {
     if ((standard - height).abs() < (best - height).abs()) best = standard;
   }
   return '${best}p';
+}
+
+Widget _overVideo(BuildContext context, Widget child) {
+  final theme = Theme.of(context);
+  return Theme(
+    data: theme.copyWith(
+      colorScheme: theme.colorScheme.copyWith(
+        primary: Colors.white,
+        onSurface: Colors.white,
+        onSurfaceVariant: Colors.white70,
+      ),
+    ),
+    child: child,
+  );
 }

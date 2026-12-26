@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:phamijam/services/drive_audio_cache.dart';
 
 class DriveFolderService {
   DriveFolderService._();
@@ -73,6 +74,7 @@ class DriveFolderService {
 
   static Future<void> clearFolderId() async {
     Log.i('drive', 'clearing saved Drive folder');
+    await DriveAudioCache.clear();
     final doc = _settingsDoc;
     if (doc != null) {
       await doc.set({

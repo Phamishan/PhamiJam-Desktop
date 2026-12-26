@@ -4,6 +4,61 @@ import 'package:phamijam/providers/settings_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:phamijam/widgets/cached_image.dart';
 
+List<PinnedPlaylist> watchPinnedPlaylists(
+  BuildContext context, {
+  required List<Map<String, dynamic>> youtubePlaylists,
+  required List<Map<String, dynamic>> mixedPlaylists,
+  required Map<String, String> coverOverrides,
+  required void Function(Map<String, dynamic> playlist) onOpenYoutube,
+  required void Function(String id) onOpenMixed,
+}) {
+  final pins = context.watch<PlaylistPinProvider>();
+  final settings = context.watch<SettingsProvider>();
+  final youtubeById = {
+    for (final p in youtubePlaylists) (p['playlistId'] as String?) ?? '': p,
+  };
+  final mixedById = {for (final p in mixedPlaylists) p['id'] as String: p};
+
+  final pinned = <PinnedPlaylist>[];
+  for (final key in pins.pinnedOrder) {
+    if (key.startsWith('mixed-')) {
+      final id = key.substring(6);
+      final p = mixedById[id];
+      if (p == null) continue;
+      final tracks = ((p['tracks'] as List?) ?? const []).whereType<Map>();
+      final custom = coverOverrides[key];
+      final count = tracks.length;
+      pinned.add(
+        PinnedPlaylist(
+          pinKey: key,
+          title: (p['title'] as String?) ?? 'Untitled playlist',
+          subtitle: 'PhamiJam · $count ${count == 1 ? 'song' : 'songs'}',
+          coverUrl: (custom != null && custom.isNotEmpty)
+              ? custom
+              : tracks
+                    .map((t) => (t['thumbnailUrl'] as String?) ?? '')
+                    .firstWhere((u) => u.isNotEmpty, orElse: () => ''),
+          onTap: () => onOpenMixed(id),
+          mixed: true,
+        ),
+      );
+    } else {
+      final p = youtubeById[key];
+      if (p == null || key.isEmpty || settings.isPlaylistHidden(key)) continue;
+      pinned.add(
+        PinnedPlaylist(
+          pinKey: key,
+          title: (p['title'] as String?) ?? 'Untitled playlist',
+          subtitle: 'YouTube playlist',
+          coverUrl: (p['thumbnailUrl'] as String?) ?? '',
+          onTap: () => onOpenYoutube(p),
+        ),
+      );
+    }
+  }
+  return pinned;
+}
+
 class QuickAccessRow extends StatelessWidget {
   const QuickAccessRow({
     super.key,
@@ -20,60 +75,17 @@ class QuickAccessRow extends StatelessWidget {
   final void Function(Map<String, dynamic> playlist) onOpenYoutube;
   final void Function(String id) onOpenMixed;
 
-  _Entry? _youtubeEntry(Map<String, dynamic> p) {
-    final id = (p['playlistId'] as String?) ?? '';
-    if (id.isEmpty) return null;
-    return _Entry(
-      title: (p['title'] as String?) ?? 'Untitled playlist',
-      subtitle: 'YouTube playlist',
-      coverUrl: (p['thumbnailUrl'] as String?) ?? '',
-      onTap: () => onOpenYoutube(p),
-    );
-  }
-
-  _Entry _mixedEntry(Map<String, dynamic> p) {
-    final id = p['id'] as String;
-    final tracks = ((p['tracks'] as List?) ?? const []).whereType<Map>();
-    final custom = coverOverrides['mixed-$id'];
-    final cover = (custom != null && custom.isNotEmpty)
-        ? custom
-        : tracks
-              .map((t) => (t['thumbnailUrl'] as String?) ?? '')
-              .firstWhere((u) => u.isNotEmpty, orElse: () => '');
-    final count = tracks.length;
-    return _Entry(
-      title: (p['title'] as String?) ?? 'Untitled playlist',
-      subtitle: 'PhamiJam · $count ${count == 1 ? 'song' : 'songs'}',
-      coverUrl: cover,
-      onTap: () => onOpenMixed(id),
-      mixed: true,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final pins = context.watch<PlaylistPinProvider>();
-    final settings = context.watch<SettingsProvider>();
     final colorScheme = Theme.of(context).colorScheme;
-
-    final youtubeById = {
-      for (final p in youtubePlaylists)
-        if (!settings.isPlaylistHidden((p['playlistId'] as String?) ?? ''))
-          (p['playlistId'] as String? ?? ''): p,
-    };
-    final mixedById = {for (final p in mixedPlaylists) p['id'] as String: p};
-
-    final pinned = <_Entry>[];
-    for (final key in pins.pinnedOrder) {
-      if (key.startsWith('mixed-')) {
-        final p = mixedById[key.substring(6)];
-        if (p != null) pinned.add(_mixedEntry(p));
-      } else {
-        final p = youtubeById[key];
-        final entry = p == null ? null : _youtubeEntry(p);
-        if (entry != null) pinned.add(entry);
-      }
-    }
+    final pinned = watchPinnedPlaylists(
+      context,
+      youtubePlaylists: youtubePlaylists,
+      mixedPlaylists: mixedPlaylists,
+      coverOverrides: coverOverrides,
+      onOpenYoutube: onOpenYoutube,
+      onOpenMixed: onOpenMixed,
+    );
     if (pinned.isEmpty) return const SizedBox.shrink();
 
     return Column(
@@ -92,8 +104,9 @@ class QuickAccessRow extends StatelessWidget {
   }
 }
 
-class _Entry {
-  const _Entry({
+class PinnedPlaylist {
+  const PinnedPlaylist({
+    required this.pinKey,
     required this.title,
     required this.subtitle,
     required this.coverUrl,
@@ -101,6 +114,7 @@ class _Entry {
     this.mixed = false,
   });
 
+  final String pinKey;
   final String title;
   final String subtitle;
   final String coverUrl;
@@ -111,7 +125,7 @@ class _Entry {
 class _QuickTile extends StatelessWidget {
   const _QuickTile({required this.entry, required this.colorScheme});
 
-  final _Entry entry;
+  final PinnedPlaylist entry;
   final ColorScheme colorScheme;
 
   @override

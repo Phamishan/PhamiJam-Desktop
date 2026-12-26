@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:phamijam/widgets/floating_player_inset.dart';
 import 'package:flutter/material.dart';
 import 'package:phamijam/services/profile_service.dart';
 import 'package:phamijam/services/log_service.dart';
@@ -115,6 +116,9 @@ class _SearchProfilesPageState extends State<SearchProfilesPage> {
           else
             Expanded(
               child: ListView.builder(
+                padding: EdgeInsets.only(
+                  bottom: FloatingPlayerInset.of(context),
+                ),
                 itemCount: _results.length,
                 itemBuilder: (context, index) {
                   final result = _results[index];

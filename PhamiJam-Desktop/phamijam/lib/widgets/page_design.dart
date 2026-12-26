@@ -257,6 +257,7 @@ class PlaybackModeButton extends StatelessWidget {
     required this.onTap,
     this.tooltip,
     this.onTinted = false,
+    this.dense = false,
   });
 
   final IconData icon;
@@ -265,6 +266,7 @@ class PlaybackModeButton extends StatelessWidget {
   final VoidCallback? onTap;
   final String? tooltip;
   final bool onTinted;
+  final bool dense;
 
   static const _duration = Duration(milliseconds: 260);
   static const _curve = Curves.easeOutCubic;
@@ -274,7 +276,12 @@ class PlaybackModeButton extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final Color background;
     var foreground = Colors.transparent;
-    if (onTinted) {
+    if (dense) {
+      background = active
+          ? colors.primary.withValues(alpha: 0.16)
+          : colors.onSurface.withValues(alpha: 0.06);
+      foreground = active ? colors.primary : colors.onSurfaceVariant;
+    } else if (onTinted) {
       background = active
           ? colors.onPrimaryContainer
           : colors.onPrimaryContainer.withValues(alpha: 0.14);
@@ -286,7 +293,7 @@ class PlaybackModeButton extends StatelessWidget {
     if (onTap == null) foreground = foreground.withValues(alpha: 0.4);
 
     return Tooltip(
-      message: tooltip ?? label,
+      message: tooltip ?? '',
       child: Semantics(
         button: true,
         toggled: active,
@@ -294,7 +301,7 @@ class PlaybackModeButton extends StatelessWidget {
         child: AnimatedContainer(
           duration: _duration,
           curve: _curve,
-          height: 44,
+          height: dense ? 34 : 44,
           decoration: ShapeDecoration(
             color: background,
             shape: const StadiumBorder(),
@@ -308,7 +315,9 @@ class PlaybackModeButton extends StatelessWidget {
               child: AnimatedPadding(
                 duration: _duration,
                 curve: _curve,
-                padding: EdgeInsets.symmetric(horizontal: active ? 11 : 16),
+                padding: EdgeInsets.symmetric(
+                  horizontal: dense ? (active ? 8 : 12) : (active ? 11 : 16),
+                ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -317,29 +326,31 @@ class PlaybackModeButton extends StatelessWidget {
                       child: Icon(
                         icon,
                         key: ValueKey(icon),
-                        size: 22,
+                        size: dense ? 18 : 22,
                         color: foreground,
                       ),
                     ),
-                    ClipRect(
-                      child: AnimatedAlign(
-                        duration: _duration,
-                        curve: _curve,
-                        alignment: Alignment.centerLeft,
-                        widthFactor: active ? 0 : 1,
-                        child: AnimatedOpacity(
+                    ExcludeSemantics(
+                      child: ClipRect(
+                        child: AnimatedAlign(
                           duration: _duration,
-                          opacity: active ? 0 : 1,
-                          child: Padding(
-                            padding: const EdgeInsets.only(left: 8),
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              softWrap: false,
-                              style: TextStyle(
-                                color: foreground,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14,
+                          curve: _curve,
+                          alignment: Alignment.centerLeft,
+                          widthFactor: active ? 0 : 1,
+                          child: AnimatedOpacity(
+                            duration: _duration,
+                            opacity: active ? 0 : 1,
+                            child: Padding(
+                              padding: EdgeInsets.only(left: dense ? 6 : 8),
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  color: foreground,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: dense ? 13 : 14,
+                                ),
                               ),
                             ),
                           ),
@@ -363,11 +374,13 @@ class ShuffleButton extends StatelessWidget {
     required this.active,
     required this.onTap,
     this.onTinted = false,
+    this.dense = false,
   });
 
   final bool active;
   final VoidCallback? onTap;
   final bool onTinted;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
@@ -378,6 +391,7 @@ class ShuffleButton extends StatelessWidget {
       active: active,
       onTap: onTap,
       onTinted: onTinted,
+      dense: dense,
     );
   }
 }
@@ -388,11 +402,13 @@ class RepeatButton extends StatelessWidget {
     required this.mode,
     required this.onTap,
     this.onTinted = false,
+    this.dense = false,
   });
 
   final PlayerRepeatMode mode;
   final VoidCallback? onTap;
   final bool onTinted;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
@@ -409,6 +425,7 @@ class RepeatButton extends StatelessWidget {
       active: mode != PlayerRepeatMode.off,
       onTap: onTap,
       onTinted: onTinted,
+      dense: dense,
     );
   }
 }

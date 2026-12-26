@@ -9,9 +9,10 @@ import 'package:http/http.dart' as http;
 import 'package:phamijam/components/audio_player.dart';
 import 'package:phamijam/components/crossfade_controller.dart';
 import 'package:phamijam/models/edited_song_trim.dart';
+import 'package:phamijam/services/drive_audio_cache.dart';
 import 'package:phamijam/services/drive_duration_cache_service.dart';
 import 'package:phamijam/services/google_drive_service.dart'
-    show driveTrackIdPrefix;
+    show GoogleDriveService, driveTrackIdPrefix;
 import 'package:phamijam/services/listen_along_service.dart';
 import 'package:phamijam/services/listening_history_service.dart';
 import 'package:phamijam/services/log_service.dart';
@@ -40,7 +41,6 @@ class PlaybackModel extends ChangeNotifier {
   StreamSubscription<Duration>? _positionSubscription;
   StreamSubscription<AppPlayerState>? _playerStateSubscription;
   StreamSubscription<Duration?>? _durationSubscription;
-  StreamSubscription<double>? _volumeSubscription;
   StreamSubscription<bool>? _completedSubscription;
   Timer? _discordPresenceTimer;
   bool _isBoundToPlayer = false;
@@ -54,7 +54,9 @@ class PlaybackModel extends ChangeNotifier {
   static bool _looksUnplayable(Object error) {
     final text = error.toString();
     return text.contains('VideoUnplayableException') ||
-        text.contains('is unplayable');
+        text.contains('VideoUnavailableException') ||
+        text.contains('is unplayable') ||
+        text.contains('is unavailable');
   }
 
   String? playbackNotice;
@@ -141,6 +143,56 @@ class PlaybackModel extends ChangeNotifier {
   bool isMuted = false;
   bool isShuffled = false;
   PlayerRepeatMode repeatMode = PlayerRepeatMode.off;
+  int? _repeatCountTotal;
+  int _repeatCountPlayed = 0;
+  String? _repeatCountSongPath;
+  PlayerRepeatMode _repeatModeAfterCount = PlayerRepeatMode.off;
+  int? get repeatCountTotal =>
+      currentSongPath != null && currentSongPath == _repeatCountSongPath
+      ? _repeatCountTotal
+      : null;
+  int get repeatCountCurrent => _repeatCountPlayed + 1;
+
+  void repeatCurrentTrack(int times) {
+    final path = currentSongPath;
+    if (_isRemoteControlling || path == null || path.isEmpty || times < 2) {
+      return;
+    }
+    _exitListenAlongIfActive();
+    if (_repeatCountTotal == null) {
+      _repeatModeAfterCount = repeatMode == PlayerRepeatMode.one
+          ? PlayerRepeatMode.off
+          : repeatMode;
+    }
+    _repeatCountTotal = times;
+    _repeatCountPlayed = 0;
+    _repeatCountSongPath = path;
+    repeatMode = PlayerRepeatMode.one;
+    _crossfade.cancel();
+    Log.i(
+      'player',
+      'repeat current song $times times, then ${_repeatModeAfterCount.name}',
+    );
+    notifyListeners();
+    _persistQueueState();
+  }
+
+  void cancelRepeatCount() {
+    if (_repeatCountTotal == null) return;
+    _endRepeatCount('cancelled');
+    notifyListeners();
+    _persistQueueState();
+  }
+
+  void _endRepeatCount(String reason) {
+    if (_repeatCountTotal == null) return;
+    Log.i('player', 'counted repeat ended ($reason)');
+    _repeatCountTotal = null;
+    _repeatCountPlayed = 0;
+    _repeatCountSongPath = null;
+    if (repeatMode == PlayerRepeatMode.one) repeatMode = _repeatModeAfterCount;
+  }
+
   double currentSliderValue = 20.0;
   bool isSeeking = false;
   Duration seekPreview = Duration.zero;
@@ -168,6 +220,34 @@ class PlaybackModel extends ChangeNotifier {
   String? _sourcePlaylistTitle;
   String? _sourcePlaylistPrivacyStatus;
   String? get sourcePlaylistId => _sourcePlaylistId;
+  String? _queuePlaylistKey;
+  String? _lastPlaylistKey;
+  String? get queuePlaylistKey => _queuePlaylistKey;
+  String? get lastPlaylistKey => _lastPlaylistKey;
+
+  void rememberQueuePlaylist(String key) {
+    _queuePlaylistKey = key;
+    if (_lastPlaylistKey != key) {
+      _lastPlaylistKey = key;
+      unawaited(PlaybackStateService.saveLastPlaylistKey(key));
+    }
+    notifyListeners();
+    _persistQueueState();
+  }
+
+  void forgetLastPlaylist() {
+    _queuePlaylistKey = null;
+    _lastPlaylistKey = null;
+    notifyListeners();
+  }
+
+  Future<void> _restoreLastPlaylistKey() async {
+    final key = await PlaybackStateService.loadLastPlaylistKey();
+    if (key == null || _lastPlaylistKey != null) return;
+    _lastPlaylistKey = key;
+    notifyListeners();
+  }
+
   bool get isSourcePlaylistPrivate => _sourcePlaylistPrivacyStatus == 'private';
   Map<String, dynamic>? suggestedRemovalSong;
   String? suggestedRemovalPlaylistId;
@@ -193,6 +273,7 @@ class PlaybackModel extends ChangeNotifier {
   PlaybackModel() {
     unawaited(_restoreVolume());
     unawaited(_restoreLastPlayedState());
+    unawaited(_restoreLastPlaylistKey());
     _remoteSessionSub = PlaybackSessionSyncService.watchOtherSession().listen((
       session,
     ) {
@@ -540,6 +621,7 @@ class PlaybackModel extends ChangeNotifier {
       _playlistItems = savedQueue.playlistItems;
       _playOrder = savedQueue.playOrder;
       _currentOrderIndex = savedQueue.currentOrderIndex;
+      _queuePlaylistKey = savedQueue.playlistKey;
       isShuffled = savedQueue.shuffle;
       repeatMode = PlayerRepeatMode.values.firstWhere(
         (mode) => mode.name == savedQueue.repeatMode,
@@ -569,7 +651,9 @@ class PlaybackModel extends ChangeNotifier {
 
         final videoId = (item['videoId'] as String?) ?? '';
         final path = (item['path'] as String?) ?? '';
-        if (videoId.isNotEmpty) {
+        if (videoId.startsWith(driveTrackIdPrefix)) {
+          currentSongPath = videoId;
+        } else if (videoId.isNotEmpty) {
           currentSongPath = 'yt:$videoId';
           restoredVideoId = videoId;
         } else if (path.isNotEmpty) {
@@ -646,6 +730,7 @@ class PlaybackModel extends ChangeNotifier {
         shuffle: isShuffled,
         repeatMode: repeatMode.name,
         position: displayedProgress,
+        playlistKey: _queuePlaylistKey,
       ),
     );
   }
@@ -752,10 +837,6 @@ class PlaybackModel extends ChangeNotifier {
     return sliderValue.clamp(0, 100).toDouble();
   }
 
-  double _outputToSliderVolumePercent(double outputVolumePercent) {
-    return outputVolumePercent.clamp(0, 100).toDouble();
-  }
-
   void bindYouTubeCallbacks({
     required Future<void> Function(
       String videoId, {
@@ -780,7 +861,7 @@ class PlaybackModel extends ChangeNotifier {
   }
 
   Future<void> prefetchYouTubeVideoById(String videoId) async {
-    if (videoId.isEmpty) return;
+    if (videoId.isEmpty || videoId.startsWith(driveTrackIdPrefix)) return;
     try {
       await _youtubePrefetchVideoById?.call(videoId);
     } catch (_) {}
@@ -905,6 +986,7 @@ class PlaybackModel extends ChangeNotifier {
         : (outgoingTotal - progress > Duration.zero
               ? outgoingTotal - progress
               : Duration.zero);
+    final triggerWatch = Stopwatch()..start();
     final previousSongName = songName;
     final previousArtistName = artistName;
     final previousArtistId = currentArtistId;
@@ -912,9 +994,14 @@ class PlaybackModel extends ChangeNotifier {
     final previousProgress = progress;
     final previousVideoId = currentYouTubeVideoId;
     final previousSongPath = currentSongPath;
+    final nextIsDrive = nextVideoId.startsWith(driveTrackIdPrefix);
+    var drivePath = '';
 
     _applyDisplayMetadata(nextItem);
-    if (nextVideoId.isNotEmpty) {
+    if (nextIsDrive) {
+      currentYouTubeVideoId = null;
+      currentSongPath = nextVideoId;
+    } else if (nextVideoId.isNotEmpty) {
       currentYouTubeVideoId = nextVideoId;
       currentSongPath = 'yt:$nextVideoId';
     } else if (nextPath.isNotEmpty) {
@@ -929,10 +1016,19 @@ class PlaybackModel extends ChangeNotifier {
       await _crossfade.begin(
         crossfadeDuration: crossfadeDuration,
         targetVolume: targetVolume,
-        remainingOnMain: () => outgoingRemaining,
+        remainingOnMain: () {
+          final left = outgoingRemaining - triggerWatch.elapsed;
+          return left > Duration.zero ? left : Duration.zero;
+        },
         onProgress: setProgress,
         load: (fadePlayer) async {
-          if (nextVideoId.isNotEmpty) {
+          if (nextIsDrive) {
+            final file = await DriveAudioCache.fetch(
+              nextVideoId.substring(driveTrackIdPrefix.length),
+            );
+            drivePath = file.path;
+            await fadePlayer.setFilePath(drivePath);
+          } else if (nextVideoId.isNotEmpty) {
             final trim = _trimLookup?.call(nextVideoId, _sourcePlaylistId);
             final start = trim != null
                 ? Duration(milliseconds: trim.startMs)
@@ -970,7 +1066,10 @@ class PlaybackModel extends ChangeNotifier {
         },
         prepareMain: (startHint) async {
           final previousDuration = player.currentDuration;
-          if (nextVideoId.isNotEmpty) {
+          if (nextIsDrive) {
+            await player.setFilePath(drivePath, start: startHint);
+            await player.setVolume(0);
+          } else if (nextVideoId.isNotEmpty) {
             await _youtubeLoadVideoById?.call(
               nextVideoId,
               startAt: startHint,
@@ -988,7 +1087,12 @@ class PlaybackModel extends ChangeNotifier {
           _crossfadeAttemptKey = null;
           _isSwitchingTrack = true;
           try {
-            if (nextVideoId.isNotEmpty) {
+            if (nextIsDrive) {
+              _trimStart = null;
+              _trimEnd = null;
+              _engine = PlaybackEngine.local;
+              currentYouTubeVideoId = null;
+            } else if (nextVideoId.isNotEmpty) {
               final trim = _trimLookup?.call(nextVideoId, _sourcePlaylistId);
               _trimStart = trim != null
                   ? Duration(milliseconds: trim.startMs)
@@ -1009,9 +1113,13 @@ class PlaybackModel extends ChangeNotifier {
             await player.seek(position);
             await player.play();
             setCurrentSongPath(
-              nextVideoId.isNotEmpty ? 'yt:$nextVideoId' : nextPath,
+              nextIsDrive
+                  ? nextVideoId
+                  : (nextVideoId.isNotEmpty ? 'yt:$nextVideoId' : nextPath),
             );
-            if (nextVideoId.isEmpty) {
+            if (nextIsDrive) {
+              setCoverImageBytes(null);
+            } else if (nextVideoId.isEmpty) {
               setCoverImageBytes(nextItem['coverImageBytes'] as Uint8List?);
             }
             setIsPlaying(true);
@@ -1096,6 +1204,23 @@ class PlaybackModel extends ChangeNotifier {
           }
         }
       }
+    }
+    if (_repeatCountTotal != null) {
+      _repeatCountPlayed++;
+      final done =
+          _repeatCountPlayed >= _repeatCountTotal! ||
+          currentSongPath != _repeatCountSongPath;
+      if (done) {
+        _endRepeatCount('finished $_repeatCountPlayed plays');
+        _persistQueueState();
+      } else {
+        Log.i(
+          'player',
+          'counted repeat: play ${_repeatCountPlayed + 1} of '
+              '$_repeatCountTotal',
+        );
+      }
+      notifyListeners();
     }
     if (repeatMode == PlayerRepeatMode.one) {
       Log.i('player', 'repeat one: replaying current track');
@@ -1341,15 +1466,6 @@ class PlaybackModel extends ChangeNotifier {
     _durationSubscription = player.durationStream.listen((newDuration) {
       setDuration(newDuration);
       _maybeCacheDriveDuration(newDuration);
-    });
-
-    _volumeSubscription = player.volumeStream.listen((volume) {
-      if (_crossfade.isActive) return;
-      final outputVolumePercent = (volume * 100).clamp(0, 100).toDouble();
-      final sliderValue = _outputToSliderVolumePercent(outputVolumePercent);
-      currentSliderValue = sliderValue;
-      isMuted = sliderValue == 0;
-      notifyListeners();
     });
 
     _completedSubscription = player.completedStream.listen((completed) async {
@@ -1624,12 +1740,22 @@ class PlaybackModel extends ChangeNotifier {
     if (_currentOrderIndex < 0 || _currentOrderIndex >= _playOrder.length) {
       return false;
     }
-    final sourceIndex = _playOrder[_currentOrderIndex];
-    if (sourceIndex < 0 || sourceIndex >= _playlistItems.length) return false;
-    final item = _playlistItems[sourceIndex];
-    if (item is! Map<String, dynamic>) return false;
-    final seedVideoId = item['videoId'] as String?;
-    if (seedVideoId == null || seedVideoId.isEmpty) return false;
+    String? seedVideoId;
+    for (var i = _currentOrderIndex; i >= 0 && seedVideoId == null; i--) {
+      final sourceIndex = _playOrder[i];
+      if (sourceIndex < 0 || sourceIndex >= _playlistItems.length) continue;
+      final item = _playlistItems[sourceIndex];
+      if (item is! Map<String, dynamic>) continue;
+      final id = item['videoId'] as String?;
+      if (id == null || id.isEmpty || id.startsWith(driveTrackIdPrefix)) {
+        continue;
+      }
+      seedVideoId = id;
+    }
+    if (seedVideoId == null) {
+      Log.i('autoplay', 'no YouTube song in the queue to continue from');
+      return false;
+    }
     if (_autoplayAttemptedSeedVideoId == seedVideoId) return false;
     _autoplayAttemptedSeedVideoId = seedVideoId;
 
@@ -1722,6 +1848,7 @@ class PlaybackModel extends ChangeNotifier {
     _playlistItems = [];
     _playOrder = [];
     _currentOrderIndex = -1;
+    _queuePlaylistKey = null;
     _sourcePlaylistId = null;
     _sourcePlaylistTitle = null;
     _sourcePlaylistPrivacyStatus = null;
@@ -1752,6 +1879,8 @@ class PlaybackModel extends ChangeNotifier {
     );
     _crossfade.cancel();
     unawaited(_recordPotentialSkip());
+    _endRepeatCount('new queue');
+    _queuePlaylistKey = null;
     _sourcePlaylistId = null;
     _sourcePlaylistTitle = null;
     _sourcePlaylistPrivacyStatus = null;
@@ -1858,6 +1987,31 @@ class PlaybackModel extends ChangeNotifier {
         _currentOrderIndex = 0;
       }
     }
+
+    _refreshQueueWindow();
+    unawaited(_prefetchAhead());
+    notifyListeners();
+    _persistQueueState();
+  }
+
+  List<dynamic> get upNextItems => [
+    if (_currentOrderIndex >= 0)
+      for (final sourceIndex in _playOrder.skip(_currentOrderIndex + 1))
+        _playlistItems[sourceIndex],
+  ];
+
+  void appendAllToQueue(List<dynamic> items) {
+    if (items.isEmpty) return;
+    Log.i('queue', 'add ${items.length} songs to queue');
+    _exitRemoteControl();
+    _exitListenAlongIfActive();
+    final firstIndex = _playlistItems.length;
+    _playlistItems = [..._playlistItems, ...items];
+    _playOrder = [
+      ..._playOrder,
+      for (var i = 0; i < items.length; i++) firstIndex + i,
+    ];
+    if (_currentOrderIndex < 0) _currentOrderIndex = 0;
 
     _refreshQueueWindow();
     unawaited(_prefetchAhead());
@@ -1996,6 +2150,7 @@ class PlaybackModel extends ChangeNotifier {
       return;
     }
     await _recordPotentialSkip();
+    _endRepeatCount('skipped');
     Log.i('player', 'next pressed');
     await _localPlayNext();
   }
@@ -2004,15 +2159,18 @@ class PlaybackModel extends ChangeNotifier {
     if (_playOrder.isNotEmpty) {
       var nextOrderIndex = _normalizeOrderIndex(_currentOrderIndex + 1);
       if (nextOrderIndex == null) {
-        final appended = await _tryAppendAutoplayContinuation();
-        Log.i('player', 'end of queue, autoplay appended songs: $appended');
-        if (appended) {
-          nextOrderIndex = _normalizeOrderIndex(_currentOrderIndex + 1);
-        } else if (repeatMode == PlayerRepeatMode.all) {
+        if (repeatMode == PlayerRepeatMode.all) {
           nextOrderIndex = _normalizeOrderIndex(
             _currentOrderIndex + 1,
             wrapAround: true,
           );
+          Log.i('player', 'end of queue, repeat all: starting over');
+        } else {
+          final appended = await _tryAppendAutoplayContinuation();
+          Log.i('player', 'end of queue, autoplay appended songs: $appended');
+          if (appended) {
+            nextOrderIndex = _normalizeOrderIndex(_currentOrderIndex + 1);
+          }
         }
         if (nextOrderIndex == null) {
           Log.i('player', 'end of queue, nothing more to play');
@@ -2024,7 +2182,10 @@ class PlaybackModel extends ChangeNotifier {
       var skipped = 0;
       final skippedTitles = <String>[];
       while (skipped < 5 && _isKnownUnplayable(targetIndex)) {
-        final following = _normalizeOrderIndex(targetIndex + 1);
+        final following = _normalizeOrderIndex(
+          targetIndex + 1,
+          wrapAround: repeatMode == PlayerRepeatMode.all,
+        );
         if (following == null) break;
         Log.w('player', 'skipping a song that is not available on YouTube');
         skippedTitles.add(_titleAtOrderIndex(targetIndex));
@@ -2111,6 +2272,37 @@ class PlaybackModel extends ChangeNotifier {
     }
   }
 
+  Future<void> _playDriveTrackDirect(
+    String videoId, {
+    Duration? startAt,
+  }) async {
+    final fileId = videoId.substring(driveTrackIdPrefix.length);
+    Log.i('player', 'playing Drive file "$songName"');
+    await switchToLocalEngine();
+    final start = startAt != null && startAt > Duration.zero ? startAt : null;
+    final cached = await DriveAudioCache.cachedFile(fileId);
+    if (cached != null) {
+      await player.setFilePath(cached.path, start: start);
+    } else {
+      final headers = await GoogleDriveService.streamHeaders(fileId);
+      await player.setUrl(
+        GoogleDriveService.streamUri(fileId).toString(),
+        headers: headers,
+        start: start,
+      );
+    }
+    if (startAt == null || startAt <= Duration.zero) {
+      await player.seek(Duration.zero);
+    } else {
+      setProgress(startAt);
+    }
+    await player.play();
+    setCurrentSongPath(videoId);
+    setCoverImageBytes(null);
+    setIsPlaying(true);
+    setIsMuted(currentSliderValue == 0);
+  }
+
   Future<void> _playBySourceIndexDirect(
     int sourceIndex, {
     Duration? startAt,
@@ -2128,6 +2320,10 @@ class PlaybackModel extends ChangeNotifier {
     _applyDisplayMetadata(item);
 
     final videoId = (item['videoId'] as String?) ?? '';
+    if (videoId.startsWith(driveTrackIdPrefix)) {
+      await _playDriveTrackDirect(videoId, startAt: startAt);
+      return;
+    }
     if (videoId.isNotEmpty) {
       setCurrentSongPath('yt:$videoId');
       await playYouTubeVideoById(videoId, startAt: startAt);
@@ -2163,6 +2359,9 @@ class PlaybackModel extends ChangeNotifier {
     }
 
     final videoId = (item['videoId'] as String?) ?? '';
+    if (videoId.startsWith(driveTrackIdPrefix)) {
+      return videoId;
+    }
     if (videoId.isNotEmpty) {
       return 'yt:$videoId';
     }
@@ -2249,6 +2448,12 @@ class PlaybackModel extends ChangeNotifier {
   void cycleRepeatMode() {
     if (_isRemoteControlling) return;
     _exitListenAlongIfActive();
+    if (_repeatCountTotal != null) {
+      _endRepeatCount('repeat button');
+      notifyListeners();
+      _persistQueueState();
+      return;
+    }
     repeatMode = PlayerRepeatMode
         .values[(repeatMode.index + 1) % PlayerRepeatMode.values.length];
     Log.i('player', 'repeat ${repeatMode.name}');
@@ -2334,13 +2539,33 @@ class PlaybackModel extends ChangeNotifier {
 
   Future<void> _prefetchAhead() async {
     final prefetchQueueItem = _onPrefetchQueueItem;
-    if (queue.length <= 1) {
+    final upcoming = <dynamic>[
+      for (var offset = 1; offset < queue.length; offset++) queue[offset],
+    ];
+    if (repeatMode == PlayerRepeatMode.all &&
+        upcoming.length < _queueAheadCount &&
+        _playOrder.length > 1 &&
+        _currentOrderIndex >= 0) {
+      final remainingInOrder = _playOrder.length - 1 - _currentOrderIndex;
+      if (upcoming.length >= remainingInOrder) {
+        for (
+          var orderIndex = 0;
+          orderIndex < _currentOrderIndex && upcoming.length < _queueAheadCount;
+          orderIndex++
+        ) {
+          final sourceIndex = _playOrder[orderIndex];
+          if (sourceIndex < 0 || sourceIndex >= _playlistItems.length) continue;
+          upcoming.add(_playlistItems[sourceIndex]);
+        }
+      }
+    }
+    if (upcoming.isEmpty) {
       return;
     }
 
-    final maxAhead = min(_queueAheadCount, queue.length - 1);
-    for (var offset = 1; offset <= maxAhead; offset++) {
-      final item = queue[offset];
+    final maxAhead = min(_queueAheadCount, upcoming.length);
+    for (var offset = 0; offset < maxAhead; offset++) {
+      final item = upcoming[offset];
       if (prefetchQueueItem != null) {
         await prefetchQueueItem(item);
         continue;
@@ -2387,17 +2612,29 @@ class PlaybackModel extends ChangeNotifier {
     });
   }
 
+  Timer? _volumeSettledTimer;
+
   Future<void> _localApplyVolume(double sliderValue) async {
-    setCurrentSliderValue(sliderValue);
-    setIsMuted(sliderValue == 0);
+    if (currentSliderValue != sliderValue || isMuted != (sliderValue == 0)) {
+      currentSliderValue = sliderValue;
+      isMuted = sliderValue == 0;
+      notifyListeners();
+    }
+    _volumeSettledTimer?.cancel();
+    _volumeSettledTimer = Timer(
+      const Duration(milliseconds: 400),
+      _saveSettledVolume,
+    );
     final effectivePercent = _sliderToOutputVolumePercent(sliderValue);
-    unawaited(PlaybackStateService.saveVolume(effectivePercent));
     if (_engine == PlaybackEngine.youtube) {
       await _youtubeSetVolume?.call(effectivePercent);
-      _pushSessionIfHosting();
       return;
     }
     await player.setVolume(effectivePercent / 100);
+  }
+
+  void _saveSettledVolume() {
+    unawaited(PlaybackStateService.saveVolume(effectiveVolumePercent));
     _pushSessionIfHosting();
   }
 
@@ -2490,11 +2727,6 @@ class PlaybackModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setCurrentSliderValue(double value) {
-    currentSliderValue = value;
-    notifyListeners();
-  }
-
   @override
   void dispose() {
     _finalizeActivePlay();
@@ -2503,13 +2735,16 @@ class PlaybackModel extends ChangeNotifier {
     _positionSubscription?.cancel();
     _playerStateSubscription?.cancel();
     _durationSubscription?.cancel();
-    _volumeSubscription?.cancel();
     _completedSubscription?.cancel();
     _remoteSessionSub?.cancel();
     _incomingCommandsSub?.cancel();
     _sessionHeartbeat?.cancel();
     _positionAutosaveTimer?.cancel();
     _volumeCommandThrottle?.cancel();
+    if (_volumeSettledTimer?.isActive ?? false) {
+      _volumeSettledTimer?.cancel();
+      unawaited(PlaybackStateService.saveVolume(effectiveVolumePercent));
+    }
     _sleepTimer?.cancel();
     _listenAlongSub?.cancel();
     _nowPlayingHeartbeat?.cancel();

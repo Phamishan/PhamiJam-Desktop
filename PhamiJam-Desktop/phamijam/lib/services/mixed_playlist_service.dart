@@ -1,8 +1,11 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:phamijam/services/drive_song_names.dart';
 import 'package:phamijam/services/google_drive_service.dart';
 import 'package:phamijam/services/playlist_cover_service.dart';
 import 'package:phamijam/services/log_service.dart';
+
+const String mixedAddedAtField = 'addedAtMs';
 
 class MixedPlaylistService {
   MixedPlaylistService._();
@@ -27,6 +30,7 @@ class MixedPlaylistService {
               .map((t) => Map<String, dynamic>.from(t))
               .toList()
         : <Map<String, dynamic>>[];
+    tracks.forEach(DriveSongNames.instance.renameSong);
     final createdAt = data['createdAt'];
     return <String, dynamic>{
       'id': doc.id,
@@ -164,10 +168,13 @@ class MixedPlaylistService {
     final existing = _parse(snapshot)['tracks'] as List<Map<String, dynamic>>;
     final seen = existing.map(trackKey).toSet();
     final added = <Map<String, dynamic>>[];
+    final now = DateTime.now().millisecondsSinceEpoch;
     for (final track in tracks) {
       final key = trackKey(track);
       if (key == 'id:' || key == 'local:') continue;
-      if (seen.add(key) || allowDuplicates) added.add(track);
+      if (seen.add(key) || allowDuplicates) {
+        added.add({...track, mixedAddedAtField: now + added.length});
+      }
     }
     if (added.isEmpty) return 0;
     await doc.update({

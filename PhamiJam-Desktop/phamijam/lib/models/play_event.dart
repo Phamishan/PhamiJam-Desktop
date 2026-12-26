@@ -6,6 +6,7 @@ class PlayEvent {
   final String? channelId;
   final DateTime startedAt;
   final int listenedMs;
+  final String? mainArtist;
 
   const PlayEvent({
     required this.videoId,
@@ -15,7 +16,25 @@ class PlayEvent {
     this.channelId,
     required this.startedAt,
     required this.listenedMs,
+    this.mainArtist,
   });
+
+  String get countedArtist => mainArtist ?? artist;
+
+  PlayEvent withNames({
+    required String title,
+    required String artist,
+    required String mainArtist,
+  }) => PlayEvent(
+    videoId: videoId,
+    title: title,
+    artist: artist,
+    thumbnailUrl: thumbnailUrl,
+    channelId: channelId,
+    startedAt: startedAt,
+    listenedMs: listenedMs,
+    mainArtist: mainArtist,
+  );
 
   Duration get listened => Duration(milliseconds: listenedMs);
 

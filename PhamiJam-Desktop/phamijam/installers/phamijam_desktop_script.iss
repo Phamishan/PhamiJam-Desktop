@@ -30,10 +30,11 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 ; Lets in-app auto-update overwrite the running exe: Setup closes PhamiJam.exe
-; automatically (instead of failing with a file-in-use error) and relaunches
-; it once the install finishes.
+; automatically instead of failing with a file-in-use error. The [Run] section
+; opens it again, because Windows only restarts apps Setup had to close itself
+; and the in-app updater has already exited by then.
 CloseApplications=yes
-RestartApplications=yes
+RestartApplications=no
 ; Uncomment the following line to run in non administrative install mode (install for current user only).
 ;PrivilegesRequired=lowest
 OutputDir=.
@@ -62,4 +63,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; The in-app updater installs silently, which skips the checkbox above.
+; runasoriginaluser keeps PhamiJam from running as administrator.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser skipifnotsilent
 

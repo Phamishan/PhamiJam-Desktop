@@ -44,7 +44,9 @@ class FriendActivityService {
           .map((event) => FriendActivityItem(friend: friend, event: event))
           .toList();
     } catch (error) {
-      debugPrint('FriendActivityService: failed to fetch ${friend.uid}: $error');
+      debugPrint(
+        'FriendActivityService: failed to fetch ${friend.uid}: $error',
+      );
       return const [];
     }
   }

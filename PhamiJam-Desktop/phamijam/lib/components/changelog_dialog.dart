@@ -36,8 +36,7 @@ class _ChangelogDialog extends StatelessWidget {
             }
             return ListView.separated(
               itemCount: entries.length,
-              separatorBuilder: (context, index) =>
-                  const Divider(height: 24),
+              separatorBuilder: (context, index) => const Divider(height: 24),
               itemBuilder: (context, index) {
                 final entry = entries[index];
                 return Column(
@@ -47,8 +46,9 @@ class _ChangelogDialog extends StatelessWidget {
                       entry.date.isEmpty
                           ? entry.version
                           : '${entry.version} — ${entry.date}',
-                      style: Theme.of(context).textTheme.titleSmall
-                          ?.copyWith(fontWeight: FontWeight.w600),
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     for (final change in entry.changes)

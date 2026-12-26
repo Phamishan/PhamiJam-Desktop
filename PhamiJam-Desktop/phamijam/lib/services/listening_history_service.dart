@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:phamijam/models/play_event.dart';
+import 'package:phamijam/services/drive_song_names.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -167,7 +168,7 @@ class ListeningHistoryService {
       }
     }
     merged.sort((a, b) => a.startedAt.compareTo(b.startedAt));
-    return merged;
+    return DriveSongNames.instance.nameEvents(merged);
   }
 
   static Future<List<PlayEvent>> eventsSince(
@@ -425,11 +426,21 @@ class ListeningHistoryService {
     }
     events.sort((a, b) => b.startedAt.compareTo(a.startedAt));
     if (events.length > limit) events.removeRange(limit, events.length);
-    return events;
+    return DriveSongNames.instance.nameEvents(events);
   }
 
   static final Map<String, _CachedEvents> _friendEventsCache = {};
   static const Duration _friendEventsTtl = Duration(minutes: 5);
+
+  static Future<List<PlayEvent>> _namedIfOwn(
+    String uid,
+    List<PlayEvent> events,
+  ) async {
+    final copy = List<PlayEvent>.of(events);
+    return uid == _currentUid
+        ? await DriveSongNames.instance.nameEvents(copy)
+        : copy;
+  }
 
   static Future<List<PlayEvent>> eventsSinceForUid(
     String uid,
@@ -441,13 +452,13 @@ class ListeningHistoryService {
     final cached = _friendEventsCache[key];
     if (cached != null &&
         DateTime.now().difference(cached.fetchedAt) < _friendEventsTtl) {
-      return List<PlayEvent>.of(await cached.future);
+      return _namedIfOwn(uid, await cached.future);
     }
     final future = _fetchEventsSinceForUid(uid, since, until: until);
     _friendEventsCache[key] = _CachedEvents(future, DateTime.now());
     final events = await future;
     if (events.isEmpty) _friendEventsCache.remove(key);
-    return List<PlayEvent>.of(events);
+    return _namedIfOwn(uid, events);
   }
 
   static Future<List<PlayEvent>> _fetchEventsSinceForUid(
@@ -502,7 +513,7 @@ class ListeningHistoryService {
     } catch (error) {
       debugPrint('ListeningHistoryService: recent fetch failed: $error');
     }
-    return events;
+    return _namedIfOwn(uid, events);
   }
 
   static Future<int> earliestEventYear() {

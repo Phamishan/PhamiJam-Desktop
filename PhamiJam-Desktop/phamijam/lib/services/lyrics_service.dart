@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:phamijam/services/google_drive_service.dart'
+    show driveTrackIdPrefix;
 import 'package:phamijam/services/log_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytmusicapi_dart/models/lyrics.dart' as ytm;
@@ -47,6 +49,45 @@ class LyricsService {
     if (_cache.containsKey(videoId)) return _cache[videoId];
 
     Log.i('lyrics', 'looking up lyrics for $videoId');
+    SongLyrics? result;
+    if (!videoId.startsWith(driveTrackIdPrefix)) {
+      result = await _fetchFromYouTubeMusic(videoId);
+      Log.i(
+        'lyrics',
+        'YouTube Music: ${result == null ? 'nothing' : (result.hasSynced ? 'synced' : 'plain only')}',
+      );
+    }
+
+    if ((result == null || !result.hasSynced) &&
+        title != null &&
+        title.trim().isNotEmpty) {
+      try {
+        final lrclib = await _fetchFromLrclib(
+          title: title,
+          artist: artist ?? '',
+          durationSeconds: durationSeconds,
+        );
+        Log.i(
+          'lyrics',
+          'LRCLIB: ${lrclib == null ? 'nothing' : (lrclib.hasSynced ? 'synced' : 'plain only')}',
+        );
+        if (lrclib != null && (lrclib.hasSynced || result == null)) {
+          result = lrclib;
+        }
+      } catch (error) {
+        Log.w('lyrics', 'LRCLIB lookup failed for $videoId', error);
+      }
+    }
+
+    Log.i(
+      'lyrics',
+      'final for $videoId: ${result == null ? 'none found' : (result.hasSynced ? 'synced (${result.source ?? 'unknown source'})' : 'plain text (${result.source ?? 'unknown source'})')}',
+    );
+    _cache[videoId] = result;
+    return result;
+  }
+
+  static Future<SongLyrics?> _fetchFromYouTubeMusic(String videoId) async {
     SongLyrics? result;
     try {
       final ytmusic = await YTMusic.create();
@@ -102,37 +143,6 @@ class LyricsService {
       Log.w('lyrics', 'YouTube Music lookup failed for $videoId', error);
       result = null;
     }
-    Log.i(
-      'lyrics',
-      'YouTube Music: ${result == null ? 'nothing' : (result.hasSynced ? 'synced' : 'plain only')}',
-    );
-
-    if ((result == null || !result.hasSynced) &&
-        title != null &&
-        title.trim().isNotEmpty) {
-      try {
-        final lrclib = await _fetchFromLrclib(
-          title: title,
-          artist: artist ?? '',
-          durationSeconds: durationSeconds,
-        );
-        Log.i(
-          'lyrics',
-          'LRCLIB: ${lrclib == null ? 'nothing' : (lrclib.hasSynced ? 'synced' : 'plain only')}',
-        );
-        if (lrclib != null && (lrclib.hasSynced || result == null)) {
-          result = lrclib;
-        }
-      } catch (error) {
-        Log.w('lyrics', 'LRCLIB lookup failed for $videoId', error);
-      }
-    }
-
-    Log.i(
-      'lyrics',
-      'final for $videoId: ${result == null ? 'none found' : (result.hasSynced ? 'synced (${result.source ?? 'unknown source'})' : 'plain text (${result.source ?? 'unknown source'})')}',
-    );
-    _cache[videoId] = result;
     return result;
   }
 

@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/services/audio_duration_probe.dart';
 import 'package:phamijam/services/drive_duration_cache_service.dart';
 import 'package:phamijam/services/drive_folder_service.dart';
+import 'package:phamijam/services/drive_song_names.dart';
 import 'package:phamijam/services/google_drive_auth_service.dart';
 
 const String _driveApiBase = 'https://www.googleapis.com/drive/v3';
@@ -21,7 +23,10 @@ class GoogleDriveService {
     if (!requiresAuth) return const {};
     final token = await GoogleDriveAuthService.ensureAccessToken();
     if (token == null || token.isEmpty) {
-      Log.w('drive', 'folder needs sign-in but no Drive access token available');
+      Log.w(
+        'drive',
+        'folder needs sign-in but no Drive access token available',
+      );
       return const {};
     }
     return {'Authorization': 'Bearer $token'};
@@ -62,6 +67,14 @@ class GoogleDriveService {
         .whereType<Map<String, dynamic>>();
     Log.i('drive', 'folder listing returned ${files.length} audio files');
 
+    final names = DriveSongNames.instance;
+    await names.load();
+    names.rememberFiles({
+      for (final file in files)
+        if (file case {'id': final String id, 'name': final String name})
+          id: _stripExtension(name),
+    });
+
     return Future.wait(files.map(_songFromFile));
   }
 
@@ -78,7 +91,10 @@ class GoogleDriveService {
     );
     final listResponse = await http.get(listUri, headers: headers);
     if (listResponse.statusCode < 200 || listResponse.statusCode >= 300) {
-      Log.e('drive', 'searching for PhamiJam folder failed (${listResponse.statusCode})');
+      Log.e(
+        'drive',
+        'searching for PhamiJam folder failed (${listResponse.statusCode})',
+      );
       throw Exception(
         'Failed to search Google Drive (${listResponse.statusCode}).',
       );
@@ -105,7 +121,10 @@ class GoogleDriveService {
       }),
     );
     if (createResponse.statusCode < 200 || createResponse.statusCode >= 300) {
-      Log.e('drive', 'creating PhamiJam folder failed (${createResponse.statusCode})');
+      Log.e(
+        'drive',
+        'creating PhamiJam folder failed (${createResponse.statusCode})',
+      );
       throw Exception(
         'Failed to create the PhamiJam Drive folder '
         '(${createResponse.statusCode}).',
@@ -125,7 +144,10 @@ class GoogleDriveService {
   ) async {
     final id = file['id'] as String? ?? '';
     final name = file['name'] as String? ?? 'Unknown song';
-    final parsed = _titleArtistFromFileName(_stripExtension(name));
+    final parsed = DriveSongNames.instance.nameOf(
+      id,
+      fallbackName: _stripExtension(name),
+    );
     final cachedDuration = await DriveDurationCacheService.getDuration(id);
 
     return <String, dynamic>{
@@ -137,20 +159,6 @@ class GoogleDriveService {
       'durationSeconds': cachedDuration?.inSeconds ?? 0,
       'addedAt': file['createdTime'] as String?,
     };
-  }
-
-  static ({String title, String artist}) _titleArtistFromFileName(
-    String nameWithoutExtension,
-  ) {
-    final separatorIndex = nameWithoutExtension.indexOf(' - ');
-    if (separatorIndex > 0) {
-      final artist = nameWithoutExtension.substring(0, separatorIndex).trim();
-      final title = nameWithoutExtension.substring(separatorIndex + 3).trim();
-      if (artist.isNotEmpty && title.isNotEmpty) {
-        return (title: title, artist: artist);
-      }
-    }
-    return (title: nameWithoutExtension, artist: 'Unknown artist');
   }
 
   static String _stripExtension(String fileName) {
@@ -186,4 +194,55 @@ class GoogleDriveService {
   static Uri streamUri(String fileId) => Uri.parse(
     '$_driveApiBase/files/$fileId',
   ).replace(queryParameters: {'alt': 'media', 'key': _apiKey});
+
+  static final Set<String> _probeTried = {};
+  static bool _probeRefused = false;
+
+  static Future<void> fillMissingDetails(
+    List<String> fileIds,
+    void Function(String fileId, Duration duration) onDuration,
+  ) async {
+    if (_probeRefused) return;
+    if (!await DriveFolderService.getRequiresAuth()) return;
+    final names = DriveSongNames.instance;
+    await names.load();
+    var failuresInARow = 0;
+    for (final fileId in List.of(fileIds)) {
+      if (_probeRefused) return;
+      final knownDuration = await DriveDurationCacheService.getDuration(fileId);
+      if (knownDuration != null && names.hasReadTags(fileId)) continue;
+      if (!_probeTried.add(fileId)) continue;
+      try {
+        final details = await AudioDurationProbe.probe(
+          streamUri(fileId),
+          headers: await streamHeaders(fileId),
+        );
+        if (details == null) {
+          failuresInARow++;
+        } else {
+          failuresInARow = 0;
+          names.setTags(fileId, details.tags);
+          final duration = details.duration;
+          if (knownDuration == null && duration != null) {
+            await DriveDurationCacheService.setDuration(fileId, duration);
+            onDuration(fileId, duration);
+          }
+        }
+      } on ProbeRefusedException catch (error) {
+        _probeRefused = true;
+        Log.w('drive', 'Drive refused a song lookup, stopping', error);
+        return;
+      } catch (error) {
+        failuresInARow++;
+        Log.w('drive', 'could not read the details of a Drive song', error);
+      }
+      if (failuresInARow >= 3) {
+        Log.w('drive', 'stopping song lookups after repeated failures');
+        return;
+      }
+      await Future<void>.delayed(
+        Duration(milliseconds: knownDuration == null ? 400 : 1000),
+      );
+    }
+  }
 }

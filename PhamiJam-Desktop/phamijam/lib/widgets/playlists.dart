@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:phamijam/widgets/loading_skeletons.dart';
 import 'dart:convert';
+import 'package:phamijam/widgets/floating_player_inset.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,7 @@ import 'package:phamijam/providers/playlist_pin_provider.dart';
 import 'package:phamijam/providers/saved_playlists_provider.dart';
 import 'package:phamijam/providers/settings_provider.dart';
 import 'package:phamijam/components/mixed_playlist_dialogs.dart';
+import 'package:phamijam/components/playlist_actions_dialog.dart';
 import 'package:phamijam/services/mixed_playlist_service.dart';
 import 'package:phamijam/services/playlist_cover_service.dart';
 import 'package:phamijam/services/share_link_service.dart';
@@ -20,6 +22,7 @@ import 'package:ytmusicapi_dart/ytmusicapi_dart.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/playlist_filter_prefs.dart';
 import 'package:phamijam/widgets/cached_image.dart';
+import 'package:phamijam/widgets/page_header.dart';
 
 class PlaylistsPage extends StatefulWidget {
   final void Function(String, {Map<String, dynamic>? extra})? onTabSelected;
@@ -631,48 +634,25 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      color: colorScheme.onSurface.withValues(alpha: 0.38),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: IconButton(
-                      icon: Icon(
-                        isPinned
-                            ? Icons.push_pin_rounded
-                            : Icons.push_pin_outlined,
-                        color: colorScheme.onSurface,
-                      ),
-                      onPressed: () => pins.togglePin(pinKey),
-                    ),
+                  _RowActionButton(
+                    icon: Icons.push_pin_outlined,
+                    selectedIcon: Icons.push_pin_rounded,
+                    selected: isPinned,
+                    tooltip: isPinned ? 'Unpin' : 'Pin',
+                    onPressed: () => pins.togglePin(pinKey),
                   ),
                   const SizedBox(width: 8),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: colorScheme.onSurface.withValues(alpha: 0.38),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: IconButton(
-                      icon: Icon(
-                        Icons.edit_rounded,
-                        color: colorScheme.onSurface,
-                      ),
-                      onPressed: () => _editMixedPlaylist(playlist),
-                    ),
+                  _RowActionButton(
+                    icon: Icons.edit_outlined,
+                    tooltip: 'Edit',
+                    onPressed: () => _editMixedPlaylist(playlist),
                   ),
                   const SizedBox(width: 8),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: colorScheme.error,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: IconButton(
-                      icon: Icon(
-                        Icons.delete_rounded,
-                        color: colorScheme.onError,
-                      ),
-                      onPressed: () => _deleteMixedPlaylist(playlist),
-                    ),
+                  _RowActionButton(
+                    icon: Icons.delete_outline_rounded,
+                    tooltip: 'Delete',
+                    destructive: true,
+                    onPressed: () => _deleteMixedPlaylist(playlist),
                   ),
                 ],
               ),
@@ -797,6 +777,21 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
     );
   }
 
+  Future<void> _showPlaylistActions() async {
+    final action = await showPlaylistActionsDialog(context);
+    if (action == null || !mounted) return;
+    switch (action) {
+      case PlaylistAction.createYoutube:
+        _showCreatePlaylistDialog();
+      case PlaylistAction.createPhamijam:
+        await _createMixedPlaylist();
+      case PlaylistAction.importYoutube:
+        _showImportYoutubeDialog();
+      case PlaylistAction.importSpotify:
+        widget.onTabSelected?.call('converter');
+    }
+  }
+
   void _showCreatePlaylistDialog() {
     final formKey = GlobalKey<FormState>();
     String title = '';
@@ -909,7 +904,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
     );
   }
 
-  void _showSavePlaylistDialog() {
+  void _showImportYoutubeDialog() {
     final formKey = GlobalKey<FormState>();
     String link = '';
     bool isSaving = false;
@@ -918,7 +913,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: const Text('Save a playlist'),
+          title: const Text('Import YouTube playlist'),
           content: StatefulBuilder(
             builder: (context, setState) {
               return SingleChildScrollView(
@@ -929,7 +924,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        "Paste a link to any public YouTube playlist to save",
+                        "Paste a link to any public YouTube playlist to save it",
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
@@ -982,7 +977,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                         height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('Save'),
+                    : const Text('Import'),
               ),
             ),
           ],
@@ -1059,112 +1054,28 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
 
     return Column(
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                _playlistTitle,
-                style: TextStyle(
-                  color: colorScheme.onSurface,
-                  fontWeight: FontWeight.w600,
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
+        PageHeader(
+          title: 'Library',
+          trailing: [
+            PageHeaderButton(
+              icon: Icons.playlist_add_rounded,
+              tooltip: 'New playlist',
+              onPressed: _showPlaylistActions,
             ),
-            PopupMenuButton<String>(
-              tooltip: '',
-              onSelected: (value) {
-                if (value == 'youtube') _showCreatePlaylistDialog();
-                if (value == 'phamijam') _createMixedPlaylist();
-              },
-              itemBuilder: (context) => const [
-                PopupMenuItem(
-                  value: 'youtube',
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.smart_display_rounded),
-                    title: Text('YouTube playlist'),
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'phamijam',
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.library_music_rounded),
-                    title: Text('PhamiJam playlist'),
-                  ),
-                ),
-              ],
-              child: IgnorePointer(
-                child: ElevatedButton(
-                  onPressed: () {},
-                  style: ElevatedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                  ),
-                  child: const Icon(Icons.add_rounded),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            ElevatedButton(
-              onPressed: _showSavePlaylistDialog,
-              style: ElevatedButton.styleFrom(foregroundColor: Colors.white),
-              child: const Icon(Icons.bookmark_add_outlined),
-            ),
-            const SizedBox(width: 12),
-            ElevatedButton(
+            PageHeaderButton(
+              icon: Icons.refresh_rounded,
+              tooltip: 'Refresh',
               onPressed: () => _fetchUserPlaylists(forceRefresh: true),
-              style: ElevatedButton.styleFrom(foregroundColor: Colors.white),
-              child: const Icon(Icons.refresh_rounded),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        TextField(
+        const SizedBox(height: kPageHeaderGap),
+        PageSearchField(
           controller: _playlistSearchController,
-          onChanged: (value) {
-            setState(() {
-              _playlistSearchQuery = value;
-            });
-          },
-          style: TextStyle(color: colorScheme.onSurface),
-          decoration: InputDecoration(
-            hintText: 'Search playlists...',
-            hintStyle: TextStyle(
-              color: colorScheme.onSurface.withValues(alpha: 0.6),
-              fontSize: 14,
-            ),
-            prefixIcon: Icon(
-              Icons.search_rounded,
-              color: colorScheme.onSurfaceVariant,
-            ),
-            suffixIcon: _playlistSearchQuery.isEmpty
-                ? null
-                : IconButton(
-                    icon: Icon(
-                      Icons.close_rounded,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                    onPressed: () {
-                      _playlistSearchController.clear();
-                      setState(() {
-                        _playlistSearchQuery = '';
-                      });
-                    },
-                  ),
-            filled: true,
-            fillColor: colorScheme.onSurface.withValues(alpha: 0.26),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide.none,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 0,
-            ),
-          ),
+          hintText: 'Search playlists...',
+          onChanged: (value) => setState(() => _playlistSearchQuery = value),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: kPageSearchGap),
         Expanded(
           child: Builder(
             builder: (context) {
@@ -1425,77 +1336,35 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Container(
-                                        decoration: BoxDecoration(
-                                          color: colorScheme.onSurface
-                                              .withValues(alpha: 0.38),
-                                          borderRadius: BorderRadius.circular(
-                                            6,
-                                          ),
-                                        ),
-                                        child: IconButton(
-                                          icon: Icon(
-                                            isPinned
-                                                ? Icons.push_pin_rounded
-                                                : Icons.push_pin_outlined,
-                                            color: colorScheme.onSurface,
-                                          ),
-                                          onPressed: playlistId.isEmpty
-                                              ? null
-                                              : handleTogglePin,
-                                        ),
+                                      _RowActionButton(
+                                        icon: Icons.push_pin_outlined,
+                                        selectedIcon: Icons.push_pin_rounded,
+                                        selected: isPinned,
+                                        tooltip: isPinned ? 'Unpin' : 'Pin',
+                                        onPressed: playlistId.isEmpty
+                                            ? null
+                                            : handleTogglePin,
                                       ),
                                       if (canShare) ...[
                                         const SizedBox(width: 8),
-                                        Container(
-                                          decoration: BoxDecoration(
-                                            color: colorScheme.onSurface
-                                                .withValues(alpha: 0.38),
-                                            borderRadius: BorderRadius.circular(
-                                              6,
-                                            ),
-                                          ),
-                                          child: IconButton(
-                                            icon: Icon(
-                                              Icons.share_rounded,
-                                              color: colorScheme.onSurface,
-                                            ),
-                                            onPressed: handleShare,
-                                          ),
+                                        _RowActionButton(
+                                          icon: Icons.ios_share_rounded,
+                                          tooltip: 'Share',
+                                          onPressed: handleShare,
                                         ),
                                       ],
                                       const SizedBox(width: 8),
-                                      Container(
-                                        decoration: BoxDecoration(
-                                          color: colorScheme.onSurface
-                                              .withValues(alpha: 0.38),
-                                          borderRadius: BorderRadius.circular(
-                                            6,
-                                          ),
-                                        ),
-                                        child: IconButton(
-                                          icon: Icon(
-                                            Icons.edit_rounded,
-                                            color: colorScheme.onSurface,
-                                          ),
-                                          onPressed: handleEdit,
-                                        ),
+                                      _RowActionButton(
+                                        icon: Icons.edit_outlined,
+                                        tooltip: 'Edit',
+                                        onPressed: handleEdit,
                                       ),
                                       const SizedBox(width: 8),
-                                      Container(
-                                        decoration: BoxDecoration(
-                                          color: colorScheme.error,
-                                          borderRadius: BorderRadius.circular(
-                                            6,
-                                          ),
-                                        ),
-                                        child: IconButton(
-                                          icon: Icon(
-                                            Icons.delete_rounded,
-                                            color: colorScheme.onError,
-                                          ),
-                                          onPressed: handleDelete,
-                                        ),
+                                      _RowActionButton(
+                                        icon: Icons.delete_outline_rounded,
+                                        tooltip: 'Delete',
+                                        destructive: true,
+                                        onPressed: handleDelete,
                                       ),
                                     ],
                                   ),
@@ -1582,6 +1451,9 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                       ),
                     ),
                   ],
+                  SliverToBoxAdapter(
+                    child: SizedBox(height: FloatingPlayerInset.of(context)),
+                  ),
                 ],
               );
             },
@@ -1676,33 +1548,17 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (canShare) ...[
-                    Container(
-                      decoration: BoxDecoration(
-                        color: colorScheme.onSurface.withValues(alpha: 0.38),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: IconButton(
-                        icon: Icon(
-                          Icons.share_rounded,
-                          color: colorScheme.onSurface,
-                        ),
-                        onPressed: handleShare,
-                      ),
+                    _RowActionButton(
+                      icon: Icons.ios_share_rounded,
+                      tooltip: 'Share',
+                      onPressed: handleShare,
                     ),
                     const SizedBox(width: 8),
                   ],
-                  Container(
-                    decoration: BoxDecoration(
-                      color: colorScheme.onSurface.withValues(alpha: 0.38),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: IconButton(
-                      icon: Icon(
-                        Icons.bookmark_remove_outlined,
-                        color: colorScheme.onSurface,
-                      ),
-                      onPressed: playlistId.isEmpty ? null : handleUnsave,
-                    ),
+                  _RowActionButton(
+                    icon: Icons.bookmark_remove_outlined,
+                    tooltip: 'Remove from library',
+                    onPressed: playlistId.isEmpty ? null : handleUnsave,
                   ),
                 ],
               ),
@@ -1738,6 +1594,51 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
     return Padding(
       padding: const EdgeInsets.all(12),
       child: _buildPlaylistsContent(),
+    );
+  }
+}
+
+class _RowActionButton extends StatelessWidget {
+  const _RowActionButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.selectedIcon,
+    this.selected = false,
+    this.destructive = false,
+  });
+
+  final IconData icon;
+  final IconData? selectedIcon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool selected;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final accent = destructive
+        ? colorScheme.error
+        : selected
+        ? colorScheme.primary
+        : colorScheme.onSurfaceVariant;
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      style: IconButton.styleFrom(
+        fixedSize: const Size(36, 36),
+        minimumSize: const Size(36, 36),
+        padding: EdgeInsets.zero,
+        foregroundColor: accent,
+        backgroundColor:
+            (destructive || selected ? accent : colorScheme.onSurface)
+                .withValues(alpha: 0.08),
+        hoverColor: (destructive || selected ? accent : colorScheme.onSurface)
+            .withValues(alpha: 0.14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      icon: Icon(selected ? (selectedIcon ?? icon) : icon, size: 19),
     );
   }
 }

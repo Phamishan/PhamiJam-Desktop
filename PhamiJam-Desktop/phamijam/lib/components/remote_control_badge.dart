@@ -15,17 +15,20 @@ class RemoteControlBadge extends StatelessWidget {
     final icon = deviceName.toLowerCase().contains('phone')
         ? Icons.phone_iphone_rounded
         : Icons.desktop_windows_rounded;
-    return Tooltip(
-      message: 'Controlling $deviceName',
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.55),
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white24, width: 1),
+    return TooltipVisibility(
+      visible: true,
+      child: Tooltip(
+        message: 'Controlling $deviceName',
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.55),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white24, width: 1),
+          ),
+          child: Icon(icon, size: size * 0.6, color: Colors.white),
         ),
-        child: Icon(icon, size: size * 0.6, color: Colors.white),
       ),
     );
   }

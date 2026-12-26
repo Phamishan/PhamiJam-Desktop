@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:phamijam/widgets/floating_player_inset.dart';
 import 'package:flutter/material.dart';
 import 'package:phamijam/components/app_flushbar.dart';
 import 'package:phamijam/pages/jamstats_page.dart';
@@ -103,6 +104,7 @@ class _ProfilePageState extends State<ProfilePage> {
     return Padding(
       padding: const EdgeInsets.all(12),
       child: SingleChildScrollView(
+        padding: EdgeInsets.only(bottom: FloatingPlayerInset.of(context)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

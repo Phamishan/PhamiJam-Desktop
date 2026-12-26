@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'package:phamijam/widgets/like_menu_item.dart';
 import 'package:phamijam/widgets/loading_skeletons.dart';
 import 'package:phamijam/widgets/motion.dart';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:phamijam/widgets/floating_player_inset.dart';
+import 'package:phamijam/widgets/page_design.dart';
 import 'package:flutter/material.dart';
+import 'package:phamijam/widgets/app_menu_item.dart';
 import 'package:phamijam/widgets/artist_line.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:http/http.dart' as http;
@@ -535,8 +539,11 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
               ? Icon(Icons.pause_circle_rounded, color: colorScheme.primary)
               : Icon(Icons.play_circle_rounded, color: colorScheme.primary),
         ),
-        IconButton(
-          onPressed: () {
+        const SizedBox(width: 4),
+        ShuffleButton(
+          dense: true,
+          active: isShuffled,
+          onTap: () {
             final onShuffleToggle = widget.onShuffleToggle;
             if (onShuffleToggle != null) {
               onShuffleToggle();
@@ -544,12 +551,12 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
             }
             _playback.toggleShuffle();
           },
-          icon: isShuffled
-              ? Icon(Icons.shuffle_on_rounded, color: colorScheme.primary)
-              : Icon(Icons.shuffle_rounded, color: colorScheme.primary),
         ),
-        IconButton(
-          onPressed: () {
+        const SizedBox(width: 6),
+        RepeatButton(
+          dense: true,
+          mode: repeatMode,
+          onTap: () {
             final onLoopToggle = widget.onLoopToggle;
             if (onLoopToggle != null) {
               onLoopToggle();
@@ -557,12 +564,8 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
             }
             _playback.cycleRepeatMode();
           },
-          icon: Icon(switch (repeatMode) {
-            PlayerRepeatMode.off => Icons.repeat_rounded,
-            PlayerRepeatMode.all => Icons.repeat_on_rounded,
-            PlayerRepeatMode.one => Icons.repeat_one_on_rounded,
-          }, color: colorScheme.primary),
         ),
+        const SizedBox(width: 4),
         if (_songs.isNotEmpty) _buildDownloadPlaylistButton(),
       ],
     );
@@ -617,6 +620,17 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
         color: allDownloaded ? colorScheme.primary : colorScheme.primary,
       ),
     );
+  }
+
+  void _autoplayIfRequested() {
+    if (!mounted || _songs.isEmpty) return;
+    final extra = widget.extra;
+    if (extra == null || extra['autoplay'] != true) return;
+    try {
+      extra.remove('autoplay');
+    } catch (_) {}
+    final index = _playback.isShuffled ? Random().nextInt(_songs.length) : 0;
+    unawaited(_playYouTubeSongAtIndex(index, _songs[index]));
   }
 
   Future<void> _loadSongs({bool forceRefresh = false}) async {
@@ -809,6 +823,10 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
             title: _displayPlaylistTitle,
             privacyStatus: _playlistPrivacyStatus,
           );
+          final sourceId = _playlistId;
+          if (sourceId != null && sourceId.isNotEmpty) {
+            playback.rememberQueuePlaylist(sourceId);
+          }
           _registerQueueHandlersForSongs(
             List<Map<String, dynamic>>.from(_songs),
           );
@@ -974,7 +992,7 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
     _playback = context.read<PlaybackModel>();
     UnavailableSongs.instance.ensureLoaded();
     UnavailableSongs.instance.addListener(_onUnavailableChanged);
-    _loadSongs();
+    _loadSongs().then((_) => _autoplayIfRequested());
     if (_isOwnedByUser) _loadFeaturedStatus();
   }
 
@@ -1438,37 +1456,40 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
               ),
             ),
             const SizedBox(width: 8),
-            PopupMenuButton<_PlaylistSort>(
-              tooltip: '',
-              initialValue: _sort,
-              onSelected: _selectSort,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              icon: Icon(
-                _sort == _PlaylistSort.custom
-                    ? Icons.sort_rounded
-                    : Icons.filter_list_rounded,
-                color: _sort == _PlaylistSort.custom
-                    ? colorScheme.onSurfaceVariant
-                    : colorScheme.primary,
-              ),
-              itemBuilder: (context) => [
-                for (final option in _PlaylistSort.values)
-                  PopupMenuItem(
-                    value: option,
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: option == _sort
-                          ? Icon(
-                              Icons.check_rounded,
-                              color: colorScheme.primary,
-                            )
-                          : const SizedBox(width: 24),
-                      title: Text(option.label),
+            NoSelectedMenuFill(
+              child: PopupMenuButton<_PlaylistSort>(
+                tooltip: '',
+                initialValue: _sort,
+                onSelected: _selectSort,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                icon: Icon(
+                  _sort == _PlaylistSort.custom
+                      ? Icons.sort_rounded
+                      : Icons.filter_list_rounded,
+                  color: _sort == _PlaylistSort.custom
+                      ? colorScheme.onSurfaceVariant
+                      : colorScheme.primary,
+                ),
+                itemBuilder: (context) => [
+                  for (final option in _PlaylistSort.values)
+                    AppMenuItem(
+                      value: option,
+                      selected: option == _sort,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: option == _sort
+                            ? Icon(
+                                Icons.check_rounded,
+                                color: colorScheme.primary,
+                              )
+                            : const SizedBox(width: 24),
+                        title: Text(option.label),
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
@@ -1486,6 +1507,9 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
                   ),
                 )
               : ListView.separated(
+                  padding: EdgeInsets.only(
+                    bottom: FloatingPlayerInset.of(context),
+                  ),
                   itemCount: _filteredSongs.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
@@ -1543,6 +1567,7 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
                                 icon: const Icon(Icons.queue_music_rounded),
                                 label: const Text('Add to queue'),
                               ),
+                              likeMenuItem(context, videoId),
                               MenuItem<String>(
                                 value: 'add_to_playlist',
                                 icon: const Icon(Icons.playlist_add_rounded),
@@ -1588,6 +1613,15 @@ class _PlaylistInspectPageState extends State<PlaylistInspectPage> {
                               _addYouTubeSongToQueue(song);
                             } else if (value == 'add_to_queue') {
                               _appendYouTubeSongToQueue(song);
+                            } else if (value == kToggleLikeMenuValue) {
+                              toggleLikeFromMenu(
+                                context,
+                                videoId: videoId,
+                                title: title,
+                                artist: artist,
+                                artistId: artistId,
+                                thumbnailUrl: thumbnailUrl,
+                              );
                             } else if (value == 'add_to_playlist') {
                               if (_selectionMode &&
                                   _selectedVideoIds.isNotEmpty) {

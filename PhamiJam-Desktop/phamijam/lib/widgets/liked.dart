@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'package:phamijam/widgets/like_menu_item.dart';
 import 'package:phamijam/widgets/loading_skeletons.dart';
 import 'dart:typed_data';
 
+import 'package:phamijam/widgets/floating_player_inset.dart';
 import 'package:flutter/material.dart';
+import 'package:phamijam/widgets/app_menu_item.dart';
+import 'package:phamijam/widgets/page_header.dart';
 import 'package:phamijam/widgets/artist_line.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:http/http.dart' as http;
@@ -59,6 +63,24 @@ class _LikedPageState extends State<LikedPage> {
   bool _selectionMode = false;
   final Set<String> _selectedVideoIds = {};
   _LikedSort _sort = _LikedSort.custom;
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<Map<String, dynamic>> _applySearch(List<Map<String, dynamic>> songs) {
+    final query = _searchQuery.trim().toLowerCase();
+    if (query.isEmpty) return songs;
+    return songs.where((song) {
+      final title = ((song['title'] as String?) ?? '').toLowerCase();
+      final artist = ((song['artist'] as String?) ?? '').toLowerCase();
+      return title.contains(query) || artist.contains(query);
+    }).toList();
+  }
 
   Future<void> _restoreSort() async {
     final saved = await PlaylistSortPrefs.load('liked-songs');
@@ -344,10 +366,20 @@ class _LikedPageState extends State<LikedPage> {
     }
 
     final songs = liked.songs;
-    final displaySongs = _applySort(songs);
+    final displaySongs = _applySort(_applySearch(songs));
     final downloads = context.watch<DownloadsProvider>();
 
+    if (displaySongs.isEmpty) {
+      return Center(
+        child: Text(
+          'No liked songs match "${_searchQuery.trim()}".',
+          style: TextStyle(color: colorScheme.onSurfaceVariant),
+        ),
+      );
+    }
+
     return ListView.separated(
+      padding: EdgeInsets.only(bottom: FloatingPlayerInset.of(context)),
       itemCount: displaySongs.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, displayIndex) {
@@ -399,6 +431,7 @@ class _LikedPageState extends State<LikedPage> {
                     icon: const Icon(Icons.queue_music_rounded),
                     label: const Text('Add to queue'),
                   ),
+                  likeMenuItem(context, videoId),
                   if (!isDriveSong) ...[
                     MenuItem<String>(
                       value: 'add_to_playlist',
@@ -431,6 +464,15 @@ class _LikedPageState extends State<LikedPage> {
                   _addToQueue(song);
                 } else if (value == 'add_to_queue') {
                   _appendToQueue(song);
+                } else if (value == kToggleLikeMenuValue) {
+                  toggleLikeFromMenu(
+                    context,
+                    videoId: videoId,
+                    title: title,
+                    artist: artist,
+                    artistId: artistId,
+                    thumbnailUrl: song['thumbnailUrl'] as String?,
+                  );
                 } else if (value == 'add_to_playlist') {
                   if (_selectionMode && _selectedVideoIds.isNotEmpty) {
                     _addSelectedToPlaylist(songs);
@@ -627,101 +669,91 @@ class _LikedPageState extends State<LikedPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: _selectionMode
+          PageHeader(
+            title: _selectionMode
+                ? '${_selectedVideoIds.length} selected'
+                : 'Liked Songs',
+            leading: _selectionMode
+                ? PageHeaderButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'Cancel',
+                    onPressed: _exitSelectionMode,
+                  )
+                : null,
+            trailing: _selectionMode
                 ? [
-                    IconButton(
-                      onPressed: _exitSelectionMode,
-                      icon: Icon(
-                        Icons.close_rounded,
-                        color: colorScheme.onSurface,
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        '${_selectedVideoIds.length} selected',
-                        style: TextStyle(
-                          color: colorScheme.onSurface,
-                          fontSize: 24,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    IconButton(
+                    PageHeaderButton(
+                      icon: Icons.playlist_add_rounded,
+                      tooltip: 'Add to playlist',
                       onPressed: _selectedVideoIds.isEmpty
                           ? null
                           : () => _addSelectedToPlaylist(liked.songs),
-                      icon: Icon(
-                        Icons.playlist_add_rounded,
-                        color: colorScheme.onSurface,
-                      ),
                     ),
                   ]
                 : [
-                    Icon(Icons.favorite_rounded, color: colorScheme.onSurface),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Liked Songs',
-                        style: TextStyle(
-                          color: colorScheme.onSurface,
-                          fontSize: 24,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (liked.songs.isNotEmpty) ...[
-                      Text(
-                        '${liked.songs.length} songs',
-                        style: TextStyle(color: colorScheme.onSurfaceVariant),
-                      ),
-                      const SizedBox(width: 12),
-                    ],
-                    PopupMenuButton<_LikedSort>(
-                      tooltip: '',
-                      initialValue: _sort,
-                      onSelected: _selectSort,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      icon: Icon(
-                        _sort == _LikedSort.custom
-                            ? Icons.sort_rounded
-                            : Icons.filter_list_rounded,
-                        color: _sort == _LikedSort.custom
-                            ? colorScheme.onSurfaceVariant
-                            : colorScheme.primary,
-                      ),
-                      itemBuilder: (context) => [
-                        for (final option in _LikedSort.values)
-                          PopupMenuItem(
-                            value: option,
-                            child: ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: option == _sort
-                                  ? Icon(
-                                      Icons.check_rounded,
-                                      color: colorScheme.primary,
-                                    )
-                                  : const SizedBox(width: 24),
-                              title: Text(option.label),
+                    if (liked.songs.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Center(
+                          child: Text(
+                            '${liked.songs.length} songs',
+                            style: TextStyle(
+                              color: colorScheme.onSurfaceVariant,
                             ),
                           ),
-                      ],
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      onPressed: liked.isLoading ? null : () => liked.refresh(),
-                      icon: Icon(
-                        Icons.refresh_rounded,
-                        color: colorScheme.onSurface,
+                        ),
                       ),
+                    NoSelectedMenuFill(
+                      child: PopupMenuButton<_LikedSort>(
+                        tooltip: 'Sort',
+                        initialValue: _sort,
+                        onSelected: _selectSort,
+                        style: pageHeaderButtonStyle(context),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        icon: Icon(
+                          _sort == _LikedSort.custom
+                              ? Icons.sort_rounded
+                              : Icons.filter_list_rounded,
+                          size: 20,
+                          color: _sort == _LikedSort.custom
+                              ? null
+                              : colorScheme.primary,
+                        ),
+                        itemBuilder: (context) => [
+                          for (final option in _LikedSort.values)
+                            AppMenuItem(
+                              value: option,
+                              selected: option == _sort,
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: option == _sort
+                                    ? Icon(
+                                        Icons.check_rounded,
+                                        color: colorScheme.primary,
+                                      )
+                                    : const SizedBox(width: 24),
+                                title: Text(option.label),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    PageHeaderButton(
+                      icon: Icons.refresh_rounded,
+                      tooltip: 'Refresh',
+                      onPressed: liked.isLoading ? null : liked.refresh,
                     ),
                   ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: kPageHeaderGap),
+          PageSearchField(
+            controller: _searchController,
+            hintText: 'Search liked songs...',
+            onChanged: (value) => setState(() => _searchQuery = value),
+          ),
+          const SizedBox(height: kPageSearchGap),
           Expanded(child: _buildContent(context, liked)),
         ],
       ),

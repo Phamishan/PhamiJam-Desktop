@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:phamijam/models/play_event.dart';
+import 'package:phamijam/services/artist_profile_service.dart';
 import 'package:phamijam/services/youtube_channel_service.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/artist_name.dart';
@@ -12,17 +13,26 @@ class _RecentArtist {
   const _RecentArtist({required this.channelId, required this.name});
 }
 
+const int _maxShown = 20;
+
 List<_RecentArtist> _distinctArtists(List<PlayEvent> events, int max) {
-  final seen = <String>{};
+  final seenChannels = <String>{};
+  final seenNames = <String>{};
   final artists = <_RecentArtist>[];
+  final limit = max < _maxShown ? max : _maxShown;
   for (final event in events) {
     final channelId = event.channelId;
     if (channelId == null || channelId.isEmpty) continue;
-    if (!seen.add(channelId)) continue;
+    final nameKey = artistKey(event.artist);
+    if (seenChannels.contains(channelId) || seenNames.contains(nameKey)) {
+      continue;
+    }
+    seenChannels.add(channelId);
+    if (nameKey.isNotEmpty) seenNames.add(nameKey);
     artists.add(
       _RecentArtist(channelId: channelId, name: cleanArtistName(event.artist)),
     );
-    if (artists.length >= max) break;
+    if (artists.length >= limit) break;
   }
   return artists;
 }
@@ -46,6 +56,7 @@ class RecentArtistsRow extends StatefulWidget {
 class _RecentArtistsRowState extends State<RecentArtistsRow> {
   late List<_RecentArtist> _artists;
   Map<String, ChannelInfo> _channels = {};
+  final Map<String, ArtistProfile> _profiles = {};
 
   @override
   void initState() {
@@ -69,6 +80,7 @@ class _RecentArtistsRowState extends State<RecentArtistsRow> {
 
   Future<void> _loadChannels() async {
     if (_artists.isEmpty) return;
+    _resolveProfiles();
     try {
       final channels = await YoutubeChannelService.fetchChannelsInfo(
         _artists.map((a) => a.channelId).toList(),
@@ -80,26 +92,52 @@ class _RecentArtistsRowState extends State<RecentArtistsRow> {
     }
   }
 
+  void _resolveProfiles() {
+    for (final artist in _artists) {
+      final cached = ArtistProfileService.cached(artist.channelId, artist.name);
+      if (cached != null) {
+        _profiles[artist.channelId] = cached;
+        continue;
+      }
+      ArtistProfileService.resolve(artist.channelId, artist.name).then((
+        profile,
+      ) {
+        if (profile == null || !mounted) return;
+        setState(() => _profiles[artist.channelId] = profile);
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_artists.isEmpty) return const SizedBox.shrink();
+    final seenIds = <String>{};
+    final shown = [
+      for (final artist in _artists)
+        if (seenIds.add(_profiles[artist.channelId]?.id ?? artist.channelId))
+          artist,
+    ];
+    if (shown.isEmpty) return const SizedBox.shrink();
 
     return SizedBox(
       height: 200,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        itemCount: _artists.length,
+        itemCount: shown.length,
         separatorBuilder: (_, _) => const SizedBox(width: 14),
         itemBuilder: (context, index) {
-          final artist = _artists[index];
+          final artist = shown[index];
           final channel = _channels[artist.channelId];
+          final profile = _profiles[artist.channelId];
+          final name =
+              profile?.name ?? cleanArtistName(channel?.name ?? artist.name);
+          final photo = profile?.thumbnailUrl ?? '';
           return _RecentArtistCard(
-            name: cleanArtistName(channel?.name ?? artist.name),
-            thumbnailUrl: channel?.thumbnailUrl ?? '',
-            onTap: () => widget.onOpenArtist(
-              artist.channelId,
-              cleanArtistName(artist.name),
-            ),
+            name: name,
+            thumbnailUrl: photo.isNotEmpty
+                ? photo
+                : channel?.thumbnailUrl ?? '',
+            onTap: () =>
+                widget.onOpenArtist(profile?.id ?? artist.channelId, name),
           );
         },
       ),

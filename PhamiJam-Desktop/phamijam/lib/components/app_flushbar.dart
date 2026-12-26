@@ -11,17 +11,31 @@ class AppFlushbar {
     required IconData icon,
     required Color backgroundColor,
     required Color foregroundColor,
+    Widget? mainButton,
+    Duration duration = const Duration(seconds: 3),
+    void Function(Flushbar<void> bar)? onCreated,
   }) {
-    Flushbar<void>(
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bar = Flushbar<void>(
       message: message,
-      messageColor: foregroundColor,
-      icon: Icon(icon, color: foregroundColor),
-      duration: const Duration(seconds: 3),
+      messageColor: colorScheme.onSurface,
+      icon: Icon(icon, color: backgroundColor),
+      duration: duration,
       flushbarPosition: FlushbarPosition.TOP,
-      margin: const EdgeInsets.all(12),
-      borderRadius: BorderRadius.circular(10),
-      backgroundColor: backgroundColor,
-    ).show(context);
+      margin: const EdgeInsets.all(16),
+      maxWidth: 560,
+      borderRadius: BorderRadius.circular(22),
+      barBlur: 24,
+      backgroundColor: colorScheme.surfaceContainerHigh.withValues(
+        alpha: isDark ? 0.78 : 0.86,
+      ),
+      borderColor: backgroundColor.withValues(alpha: 0.35),
+      borderWidth: 0.8,
+      mainButton: mainButton,
+    );
+    onCreated?.call(bar);
+    bar.show(context);
   }
 
   static void success(BuildContext context, String message) {
@@ -55,31 +69,29 @@ class AppFlushbar {
   }) {
     Log.i('ui', 'shown to user (with undo): $message');
     final colorScheme = Theme.of(context).colorScheme;
-    late final Flushbar<void> bar;
-    bar = Flushbar<void>(
-      message: message,
-      messageColor: colorScheme.onPrimary,
-      icon: Icon(Icons.undo_rounded, color: colorScheme.onPrimary),
-      duration: const Duration(seconds: 7),
-      flushbarPosition: FlushbarPosition.TOP,
-      margin: const EdgeInsets.all(12),
-      borderRadius: BorderRadius.circular(10),
+    late final Flushbar<void> created;
+    show(
+      context,
+      message,
+      icon: Icons.undo_rounded,
       backgroundColor: colorScheme.primary,
+      foregroundColor: colorScheme.onPrimary,
+      duration: const Duration(seconds: 7),
+      onCreated: (bar) => created = bar,
       mainButton: TextButton(
         onPressed: () {
-          bar.dismiss();
+          created.dismiss();
           onUndo();
         },
         child: Text(
           'UNDO',
           style: TextStyle(
-            color: colorScheme.onPrimary,
+            color: colorScheme.primary,
             fontWeight: FontWeight.w700,
           ),
         ),
       ),
     );
-    bar.show(context);
   }
 
   static void info(BuildContext context, String message) {

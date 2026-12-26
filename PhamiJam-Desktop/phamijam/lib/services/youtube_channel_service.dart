@@ -58,10 +58,9 @@ class YoutubeChannelService {
     List<String> channelIds,
   ) async {
     if (channelIds.isEmpty) return {};
-    final uri = Uri.parse('https://www.googleapis.com/youtube/v3/channels')
-        .replace(
-          queryParameters: {'part': 'snippet', 'id': channelIds.join(',')},
-        );
+    final uri = Uri.parse(
+      'https://www.googleapis.com/youtube/v3/channels',
+    ).replace(queryParameters: {'part': 'snippet', 'id': channelIds.join(',')});
 
     final response = await _getWithAutoRefresh(uri);
     if (response.statusCode < 200 || response.statusCode >= 300) return {};

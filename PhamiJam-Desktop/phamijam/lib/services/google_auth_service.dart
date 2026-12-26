@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:google_sign_in_all_platforms/google_sign_in_all_platforms.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:phamijam/services/log_service.dart';
+import 'package:phamijam/services/playback_state_service.dart';
 import 'package:phamijam/services/secure_token_store.dart';
 import 'package:http/http.dart' as http;
 
@@ -248,5 +249,6 @@ class GoogleAuthService {
     await googleSignIn.signOut();
     _accessToken = null;
     _credentials = null;
+    await PlaybackStateService.clearLastPlaylistKey();
   }
 }

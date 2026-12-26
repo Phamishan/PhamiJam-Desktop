@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:phamijam/widgets/loading_skeletons.dart';
+import 'package:phamijam/widgets/floating_player_inset.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:phamijam/components/app_flushbar.dart';
@@ -160,6 +161,7 @@ class _FriendActivityPageState extends State<FriendActivityPage> {
       );
     }
     return ListView.separated(
+      padding: EdgeInsets.only(bottom: FloatingPlayerInset.of(context)),
       itemCount: items.length,
       separatorBuilder: (_, _) => const SizedBox(height: 4),
       itemBuilder: (context, index) {

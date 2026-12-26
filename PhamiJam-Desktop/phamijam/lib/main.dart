@@ -133,6 +133,12 @@ class _MyAppState extends State<MyApp> {
       theme: AppTheme.light(accentColor: themeProvider.accentColor),
       darkTheme: AppTheme.dark(accentColor: themeProvider.accentColor),
       themeMode: themeProvider.flutterThemeMode,
+      builder: (context, child) => ExcludeSemantics(
+        child: TooltipVisibility(
+          visible: false,
+          child: child ?? const SizedBox(),
+        ),
+      ),
       home: StreamBuilder<User?>(
         stream: _authStateChanges,
         builder: (context, snapshot) {

@@ -11,6 +11,7 @@ class SavedQueueState {
     required this.shuffle,
     required this.repeatMode,
     required this.position,
+    this.playlistKey,
   });
 
   final List<Map<String, dynamic>> playlistItems;
@@ -19,6 +20,7 @@ class SavedQueueState {
   final bool shuffle;
   final String repeatMode;
   final Duration position;
+  final String? playlistKey;
 }
 
 class PlaybackStateService {
@@ -26,6 +28,22 @@ class PlaybackStateService {
 
   static const String _queueKey = 'phamijam.playback_queue_state';
   static const String _volumeKey = 'phamijam.playback_volume';
+  static const String _lastPlaylistKey = 'phamijam.last_playlist_key';
+
+  static Future<void> saveLastPlaylistKey(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_lastPlaylistKey, key);
+  }
+
+  static Future<String?> loadLastPlaylistKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_lastPlaylistKey);
+  }
+
+  static Future<void> clearLastPlaylistKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_lastPlaylistKey);
+  }
 
   static Future<void> saveVolume(double sliderValuePercent) async {
     final prefs = await SharedPreferences.getInstance();
@@ -55,6 +73,7 @@ class PlaybackStateService {
     required bool shuffle,
     required String repeatMode,
     required Duration position,
+    String? playlistKey,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     if (playlistItems.isEmpty ||
@@ -79,6 +98,7 @@ class PlaybackStateService {
         'shuffle': shuffle,
         'repeatMode': repeatMode,
         'positionMs': position.inMilliseconds,
+        'playlistKey': ?playlistKey,
       }),
     );
   }
@@ -117,6 +137,7 @@ class PlaybackStateService {
         shuffle: decoded['shuffle'] as bool? ?? false,
         repeatMode: decoded['repeatMode'] as String? ?? 'off',
         position: Duration(milliseconds: decoded['positionMs'] as int? ?? 0),
+        playlistKey: decoded['playlistKey'] as String?,
       );
     } catch (error) {
       Log.w('player', 'load queue failed', error);

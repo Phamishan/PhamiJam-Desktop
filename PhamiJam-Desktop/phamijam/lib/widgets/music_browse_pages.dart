@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math';
+import 'package:phamijam/widgets/like_menu_item.dart';
 import 'package:phamijam/widgets/loading_skeletons.dart';
 import 'package:phamijam/widgets/motion.dart';
 import 'dart:typed_data';
 
+import 'package:phamijam/widgets/floating_player_inset.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:http/http.dart' as http;
@@ -83,7 +85,7 @@ String? _durationLabelFromItem(Map<String, dynamic> item) {
   return _formatDurationSeconds(seconds);
 }
 
-Widget _wrapSongTileWithContextMenu({
+Widget wrapSongTileWithContextMenu({
   required BuildContext context,
   required Widget child,
   required String videoId,
@@ -131,6 +133,7 @@ Widget _songTileContextMenu({
           icon: const Icon(Icons.queue_music_rounded),
           label: const Text('Add to queue'),
         ),
+        likeMenuItem(context, videoId),
         MenuItem<String>(
           value: 'add_to_playlist',
           icon: const Icon(Icons.playlist_add_rounded),
@@ -162,6 +165,16 @@ Widget _songTileContextMenu({
       }
       if (value == 'share') {
         ShareLinkService.shareSong(context, videoId);
+        return;
+      }
+      if (value == kToggleLikeMenuValue) {
+        toggleLikeFromMenu(
+          context,
+          videoId: videoId,
+          title: title,
+          artist: artist,
+          thumbnailUrl: thumbnailUrl,
+        );
         return;
       }
       if (value == 'download') {
@@ -485,9 +498,8 @@ class _MusicSearchResultsPageState extends State<MusicSearchResultsPage> {
         ? context.watch<LikedSongsProvider>().isLiked(videoId)
         : false;
     final durationLabel = _durationLabelFromItem(item);
-    debugPrint("name$item");
 
-    return _wrapSongTileWithContextMenu(
+    return wrapSongTileWithContextMenu(
       context: context,
       videoId: videoId,
       title: title,
@@ -797,7 +809,12 @@ class _MusicSearchResultsPageState extends State<MusicSearchResultsPage> {
             data.albums.isNotEmpty;
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            16 + FloatingPlayerInset.of(context),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1116,16 +1133,7 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
     final avatar = Container(
       width: 180,
       height: 180,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.35),
-            blurRadius: 30,
-            offset: const Offset(0, 14),
-          ),
-        ],
-      ),
+      decoration: BoxDecoration(shape: BoxShape.circle),
       child: ClipOval(
         child: thumbnailUrl.isEmpty
             ? avatarPlaceholder
@@ -1145,7 +1153,7 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           IconButton.filledTonal(
-            tooltip: 'Back',
+            tooltip: '',
             onPressed: widget.onBack,
             style: IconButton.styleFrom(
               backgroundColor: Colors.black.withValues(alpha: 0.2),
@@ -1457,7 +1465,7 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
     final durationLabel = _durationLabelFromItem(item);
     final playsLabel = _playsLabelFromItem(item);
 
-    return _wrapSongTileWithContextMenu(
+    return wrapSongTileWithContextMenu(
       context: context,
       videoId: videoId,
       title: title,
@@ -1665,7 +1673,12 @@ class _ArtistDetailsPageState extends State<ArtistDetailsPage> {
             _readString(data.artist['description']).isNotEmpty;
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            16 + FloatingPlayerInset.of(context),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1964,7 +1977,7 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           IconButton.filledTonal(
-            tooltip: 'Back',
+            tooltip: '',
             onPressed: widget.onBack,
             style: IconButton.styleFrom(
               backgroundColor: Colors.black.withValues(alpha: 0.2),
@@ -1983,13 +1996,6 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
                 height: 220,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.4),
-                      blurRadius: 34,
-                      offset: const Offset(0, 16),
-                    ),
-                  ],
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(16),
@@ -2262,44 +2268,41 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Tooltip(
-          message: isThisAlbumPlaying ? 'Pause' : 'Play',
-          child: Material(
-            color: colorScheme.primary,
-            shape: const CircleBorder(),
-            elevation: 3,
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: playableTracks.isEmpty
-                  ? null
-                  : () {
-                      if (isThisAlbumPlaying) {
-                        _playback.togglePlayPause();
-                        return;
-                      }
-                      final playableIndices = <int>[
-                        for (var i = 0; i < _queueSongs.length; i++)
-                          if ((_queueSongs[i]['videoId'] as String? ?? '')
-                              .isNotEmpty)
-                            i,
-                      ];
-                      if (playableIndices.isEmpty) return;
-                      final startIndex = isShuffled
-                          ? playableIndices[Random().nextInt(
-                              playableIndices.length,
-                            )]
-                          : playableIndices.first;
-                      _playAlbumTrackAtIndex(startIndex);
-                    },
-              child: Padding(
-                padding: const EdgeInsets.all(15),
-                child: Icon(
-                  isThisAlbumPlaying
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
-                  color: colorScheme.onPrimary,
-                  size: 30,
-                ),
+        Material(
+          color: colorScheme.primary,
+          shape: const CircleBorder(),
+          elevation: 3,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: playableTracks.isEmpty
+                ? null
+                : () {
+                    if (isThisAlbumPlaying) {
+                      _playback.togglePlayPause();
+                      return;
+                    }
+                    final playableIndices = <int>[
+                      for (var i = 0; i < _queueSongs.length; i++)
+                        if ((_queueSongs[i]['videoId'] as String? ?? '')
+                            .isNotEmpty)
+                          i,
+                    ];
+                    if (playableIndices.isEmpty) return;
+                    final startIndex = isShuffled
+                        ? playableIndices[Random().nextInt(
+                            playableIndices.length,
+                          )]
+                        : playableIndices.first;
+                    _playAlbumTrackAtIndex(startIndex);
+                  },
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Icon(
+                isThisAlbumPlaying
+                    ? Icons.pause_rounded
+                    : Icons.play_arrow_rounded,
+                color: colorScheme.onPrimary,
+                size: 30,
               ),
             ),
           ),
@@ -2311,7 +2314,7 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
         ),
         RepeatButton(mode: repeatMode, onTap: _playback.cycleRepeatMode),
         IconButton(
-          tooltip: 'Download all songs',
+          tooltip: '',
           onPressed: playableTracks.isEmpty ? null : () => _downloadAll(data),
           icon: Icon(
             Icons.download_rounded,
@@ -2399,7 +2402,7 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
           (p) => p.currentSongPath == 'yt:$videoId',
         );
 
-    return _wrapSongTileWithContextMenu(
+    return wrapSongTileWithContextMenu(
       context: context,
       videoId: videoId,
       title: title,
@@ -2578,7 +2581,12 @@ class _AlbumDetailsPageState extends State<AlbumDetailsPage> {
         ArtworkScope.setImageUrl(context, _thumbnailUrl(data.album));
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            16 + FloatingPlayerInset.of(context),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2818,7 +2826,7 @@ class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           IconButton.filledTonal(
-            tooltip: 'Back',
+            tooltip: '',
             onPressed: widget.onBack,
             style: IconButton.styleFrom(
               backgroundColor: Colors.black.withValues(alpha: 0.2),
@@ -2835,16 +2843,7 @@ class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
               Container(
                 width: 180,
                 height: 180,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.4),
-                      blurRadius: 34,
-                      offset: const Offset(0, 16),
-                    ),
-                  ],
-                ),
+                decoration: BoxDecoration(shape: BoxShape.circle),
                 child: ClipOval(
                   child: thumbnailUrl.isEmpty
                       ? avatarPlaceholder
@@ -2985,7 +2984,7 @@ class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
         : false;
     final durationLabel = _durationLabelFromItem(item);
 
-    return _wrapSongTileWithContextMenu(
+    return wrapSongTileWithContextMenu(
       context: context,
       videoId: videoId,
       title: title,
@@ -3115,7 +3114,12 @@ class _YoutubeChannelDetailsPageState extends State<YoutubeChannelDetailsPage> {
         );
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            16 + FloatingPlayerInset.of(context),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -3216,7 +3220,7 @@ class _YoutubeSearchResultsPageState extends State<YoutubeSearchResultsPage> {
     final thumbnailUrl = (item['thumbnailUrl'] as String?) ?? '';
     final durationLabel = _durationLabelFromItem(item);
 
-    return _wrapSongTileWithContextMenu(
+    return wrapSongTileWithContextMenu(
       context: context,
       videoId: videoId,
       title: title,
@@ -3330,7 +3334,12 @@ class _YoutubeSearchResultsPageState extends State<YoutubeSearchResultsPage> {
 
         final videos = snapshot.data ?? const <Map<String, dynamic>>[];
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            16 + FloatingPlayerInset.of(context),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

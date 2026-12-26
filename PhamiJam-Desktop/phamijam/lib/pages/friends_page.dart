@@ -1,4 +1,6 @@
+import 'package:phamijam/widgets/floating_player_inset.dart';
 import 'package:flutter/material.dart';
+import 'package:phamijam/widgets/app_menu_item.dart';
 import 'package:phamijam/components/app_flushbar.dart';
 import 'package:phamijam/components/playback_model.dart';
 import 'package:phamijam/models/friend.dart';
@@ -30,6 +32,7 @@ class FriendsPage extends StatelessWidget {
       child: !friendsProvider.hasLoadedOnce
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
+              padding: EdgeInsets.only(bottom: FloatingPlayerInset.of(context)),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -420,7 +423,7 @@ class _FriendTile extends StatelessWidget {
                       if (value == 'unfriend') _unfriend(context);
                     },
                     itemBuilder: (context) => const [
-                      PopupMenuItem(
+                      AppMenuItem(
                         value: 'unfriend',
                         child: Text('Remove friend'),
                       ),

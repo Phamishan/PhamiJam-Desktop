@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'package:phamijam/widgets/like_menu_item.dart';
 import 'package:phamijam/widgets/artwork_theme.dart';
 import 'package:phamijam/widgets/motion.dart';
 import 'package:phamijam/widgets/loading_skeletons.dart';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:phamijam/widgets/discover_page.dart';
+import 'package:phamijam/widgets/floating_player_inset.dart';
 import 'package:flutter/material.dart';
+import 'package:phamijam/widgets/app_menu_item.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:http/http.dart' as http;
@@ -55,6 +59,7 @@ import 'package:phamijam/services/youtube_data_service.dart';
 import 'package:phamijam/services/youtube_playlist_service.dart';
 import 'package:phamijam/widgets/converter.dart';
 import 'package:phamijam/widgets/home_hero_cards.dart';
+import 'package:phamijam/widgets/home_jump_back.dart';
 import 'package:phamijam/widgets/home_playlist_card.dart';
 import 'package:phamijam/widgets/keyboard_shortcuts.dart';
 import 'package:phamijam/widgets/music_browse_pages.dart';
@@ -66,8 +71,8 @@ import 'package:phamijam/widgets/profile.dart';
 import 'package:phamijam/widgets/recent_artists_row.dart';
 import 'package:phamijam/widgets/recent_track_card.dart';
 import 'package:phamijam/widgets/settings.dart';
-import 'package:phamijam/widgets/local_files.dart';
-import 'package:phamijam/widgets/lyrics_sheet.dart';
+import 'package:phamijam/widgets/google_drive_page.dart';
+import 'package:phamijam/widgets/now_playing_panel.dart';
 import 'package:phamijam/components/app_flushbar.dart';
 import 'package:provider/provider.dart';
 import 'package:windows_taskbar/windows_taskbar.dart';
@@ -122,6 +127,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   bool _avatarLoadFailed = false;
   String _selectedTab = 'home';
   Map<String, dynamic>? _selectedTabExtra;
+  NowPlayingTab? _nowPlayingTab;
   DateTime? _resolveCooldownUntil;
   final Map<String, _YouTubeResolvedStreams> _resolvedStreamsCache =
       <String, _YouTubeResolvedStreams>{};
@@ -132,11 +138,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<List<FriendActivityItem>>? _homeFriendsFeed;
   List<Map<String, dynamic>> _myPlaylists = <Map<String, dynamic>>[];
   bool _isLoadingHomeDashboard = false;
+  bool _isStartingSongList = false;
+  late final PlaylistPinProvider _pins;
+  final Set<String> _lookedUpPins = {};
   bool _showingSkipSuggestion = false;
   String? _homeDashboardError;
   String? _currentlyLoadingRecentVideoId;
   bool? _taskbarHasTrack;
   bool? _taskbarIsPlaying;
+  int _taskbarFailures = 0;
+  Timer? _taskbarRetryTimer;
+  static const int _taskbarFailuresBeforeWarning = 10;
+  static const int _taskbarMaxRetries = 30;
   WindowsMediaControls? _mediaControls;
   Uint8List? _mediaCoverBytes;
   String? _mediaCoverPath;
@@ -192,6 +205,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
     final likedSongs = context.read<LikedSongsProvider>();
     final playlistPins = context.read<PlaylistPinProvider>();
+    _pins = playlistPins;
+    _pins.addListener(_handlePinsChanged);
     final editedSongs = context.read<EditedSongsProvider>();
     final savedPlaylists = context.read<SavedPlaylistsProvider>();
     final profile = context.read<ProfileProvider>();
@@ -351,11 +366,28 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     void retryLater(Object error) {
       _taskbarHasTrack = null;
       _taskbarIsPlaying = null;
-      Log.w('taskbar', 'thumbnail toolbar update failed', error);
+      _taskbarFailures++;
+      if (_taskbarFailures == _taskbarFailuresBeforeWarning) {
+        Log.w('taskbar', 'thumbnail toolbar still unavailable', error);
+      }
+      if (_taskbarFailures < _taskbarMaxRetries) {
+        _taskbarRetryTimer?.cancel();
+        _taskbarRetryTimer = Timer(const Duration(seconds: 1), () {
+          if (mounted) _updateTaskbarThumbnailToolbar();
+        });
+      }
+    }
+
+    void markReady(_) {
+      _taskbarFailures = 0;
     }
 
     if (!hasTrack) {
-      unawaited(WindowsTaskbar.resetThumbnailToolbar().catchError(retryLater));
+      unawaited(
+        WindowsTaskbar.resetThumbnailToolbar()
+            .then(markReady)
+            .catchError(retryLater),
+      );
       return;
     }
 
@@ -380,7 +412,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           'Next',
           () => _playback.playNext(),
         ),
-      ]).catchError(retryLater),
+      ]).then(markReady).catchError(retryLater),
     );
   }
 
@@ -545,6 +577,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       case 'add_to_queue':
         _playback.appendToQueue(_playEventToSongMap(event));
         AppFlushbar.info(context, '"${event.title}" added to queue.');
+      case kToggleLikeMenuValue:
+        toggleLikeFromMenu(
+          context,
+          videoId: event.videoId,
+          title: event.title,
+          artist: event.artist,
+          artistId: event.channelId,
+          thumbnailUrl: _playEventToSongMap(event)['thumbnailUrl'] as String?,
+        );
       case 'add_to_playlist':
         showAddToPlaylistDialog(
           context,
@@ -615,9 +656,34 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   void _registerRecentlyPlayedQueueHandlers() {
-    final songs = [
+    _registerSongQueueHandlers([
       for (final e in _recentlyPlayedTracks) _playEventToSongMap(e),
-    ];
+    ]);
+  }
+
+  Future<void> _playSongList(
+    List<Map<String, dynamic>> songs,
+    int index,
+  ) async {
+    if (index < 0 || index >= songs.length || _isStartingSongList) return;
+    final song = songs[index];
+    _isStartingSongList = true;
+    try {
+      await _playYouTubeSelection(
+        videoId: (song['videoId'] as String?) ?? '',
+        title: (song['title'] as String?) ?? '',
+        artist: (song['artist'] as String?) ?? '',
+        thumbnailUrl: (song['thumbnailUrl'] as String?) ?? '',
+        artistId: (song['artistId'] as String?) ?? '',
+      );
+      _playback.setPlaylistQueue(songs, startIndex: index);
+      _registerSongQueueHandlers(songs);
+    } finally {
+      _isStartingSongList = false;
+    }
+  }
+
+  void _registerSongQueueHandlers(List<Map<String, dynamic>> songs) {
     _playback.setQueueHandlers(
       playAtSourceIndex: (sourceIndex) async {
         if (sourceIndex < 0 || sourceIndex >= songs.length) return;
@@ -744,6 +810,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (!mounted) return false;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return false;
+    if (_nowPlayingTab != null &&
+        event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape &&
+        !_isTextInputFocused()) {
+      setState(() => _nowPlayingTab = null);
+      return true;
+    }
     final shortcut = matchShortcut(event);
     if (shortcut == null) return false;
     if (_isTextInputFocused() && shortcut.action != ShortcutAction.search) {
@@ -1053,10 +1126,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
       final candidates = <String>[];
 
-      final mp4AudioOnly = manifest.audioOnly.where(
+      bool isHeAac(yt.AudioOnlyStreamInfo stream) {
+        final codec = stream.audioCodec.toLowerCase();
+        return codec.contains('mp4a.40.5') || codec.contains('mp4a.40.29');
+      }
+
+      final safeAudio = manifest.audioOnly.where((s) => !isHeAac(s)).toList();
+      final audioOnly = safeAudio.isNotEmpty
+          ? safeAudio
+          : manifest.audioOnly.toList();
+      final mp4AudioOnly = audioOnly.where(
         (stream) => stream.container.name.toLowerCase() == 'mp4',
       );
-      final otherAudioOnly = manifest.audioOnly.where(
+      final otherAudioOnly = audioOnly.where(
         (stream) => stream.container.name.toLowerCase() != 'mp4',
       );
       final mp4Muxed = manifest.muxed.where(
@@ -1644,6 +1726,39 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
+  void _openYoutubePlaylist(Map<String, dynamic> playlist) {
+    _onSidebarTabSelected(
+      'playlist_inspect',
+      extra: {
+        'playlistId': playlist['playlistId'],
+        'playlistTitle': playlist['title'],
+      },
+    );
+  }
+
+  void _openMixedPlaylist(String id) {
+    _onSidebarTabSelected('mixed_playlist', extra: {'playlistId': id});
+  }
+
+  Future<void> _handlePinsChanged() async {
+    if (_isLoadingHomeDashboard || !_pins.hasLoadedOnce) return;
+    final unknown = _pins.pinnedOrder
+        .where(
+          (key) =>
+              !key.startsWith('mixed-') &&
+              !_myPlaylists.any((p) => p['playlistId'] == key),
+        )
+        .toSet();
+    if (unknown.difference(_lookedUpPins).isEmpty) return;
+    _lookedUpPins.addAll(unknown);
+    try {
+      final playlists = await YoutubePlaylistService.fetchMyPlaylists();
+      if (mounted) setState(() => _myPlaylists = playlists);
+    } catch (error) {
+      Log.w('home', 'loading newly pinned playlists failed', error);
+    }
+  }
+
   Widget _buildQuickAccessSection() {
     final pins = context.watch<PlaylistPinProvider>();
     final settings = context.watch<SettingsProvider>();
@@ -1666,17 +1781,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           youtubePlaylists: _myPlaylists,
           mixedPlaylists: _homeMixedPlaylists,
           coverOverrides: _homeCoverOverrides,
-          onOpenYoutube: (playlist) => _onSidebarTabSelected(
-            'playlist_inspect',
-            extra: {
-              'playlistId': playlist['playlistId'],
-              'playlistTitle': playlist['title'],
-            },
-          ),
-          onOpenMixed: (id) => _onSidebarTabSelected(
-            'mixed_playlist',
-            extra: {'playlistId': id},
-          ),
+          onOpenYoutube: _openYoutubePlaylist,
+          onOpenMixed: _openMixedPlaylist,
         ),
         const SizedBox(height: 24),
       ],
@@ -1688,7 +1794,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildHomeSectionTitle('Jump Back In'),
+        _buildHomeSectionTitle('Recently Played'),
         SizedBox(
           height: 210,
           child: ListView.separated(
@@ -1721,6 +1827,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         icon: Icons.queue_music_rounded,
                         label: 'Add to queue',
                       ),
+                      likedSongs.isLiked(event.videoId)
+                          ? (
+                              value: kToggleLikeMenuValue,
+                              icon: Icons.favorite_rounded,
+                              label: 'Remove from Liked Songs',
+                            )
+                          : (
+                              value: kToggleLikeMenuValue,
+                              icon: Icons.favorite_border_rounded,
+                              label: 'Add to Liked Songs',
+                            ),
                       (
                         value: 'add_to_playlist',
                         icon: Icons.playlist_add_rounded,
@@ -1801,53 +1918,77 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     ).push(MaterialPageRoute(builder: (_) => const JamstatsPage()));
   }
 
-  Widget _buildHomeHeroRow() {
-    final hasSong = context.select<PlaybackModel, bool>(
-      (p) => (p.currentSongPath ?? '').isNotEmpty,
-    );
-    final continueCard = ContinueListeningCard(
-      onPlayPause: _handlePlayPauseToggle,
-      onOpenQueue: () => _openQueueSheet(context),
-    );
-    return FutureBuilder<WrappedStats>(
-      future: _homeWeekStats,
-      builder: (context, snapshot) {
-        final stats = snapshot.data;
-        final hasStats = stats != null && !stats.isEmpty;
-        if (!hasSong && !hasStats) return const SizedBox.shrink();
-        final favourites = hasStats
-            ? RecentFavouritesCard(
-                stats: _homeWeekStats!,
-                onOpenJamstats: _openJamstats,
-              )
-            : null;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 28),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              if (!hasSong) return favourites!;
-              if (favourites == null) return continueCard;
-              if (constraints.maxWidth < 860) {
-                return Column(
-                  children: [
-                    continueCard,
-                    const SizedBox(height: 16),
-                    favourites,
-                  ],
-                );
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 3, child: continueCard),
-                  const SizedBox(width: 20),
-                  Expanded(flex: 2, child: favourites),
-                ],
-              );
-            },
-          ),
+  JumpBackPlaylist? _jumpBackPlaylistFor(String? key) {
+    if (key == null || key.isEmpty) return null;
+    if (key.startsWith('mixed-')) {
+      final id = key.substring(6);
+      for (final m in _homeMixedPlaylists) {
+        if (m['id'] != id) continue;
+        final tracks = ((m['tracks'] as List?) ?? const []).whereType<Map>();
+        final custom = _homeCoverOverrides[key];
+        return JumpBackPlaylist(
+          key: key,
+          title: (m['title'] as String?) ?? 'Mixed playlist',
+          songCount: tracks.length,
+          coverUrl: (custom != null && custom.isNotEmpty)
+              ? custom
+              : tracks
+                    .map((t) => (t['thumbnailUrl'] as String?) ?? '')
+                    .firstWhere((u) => u.isNotEmpty, orElse: () => ''),
         );
+      }
+      return null;
+    }
+    for (final p in _myPlaylists) {
+      if (p['playlistId'] != key) continue;
+      return JumpBackPlaylist(
+        key: key,
+        title: (p['title'] as String?) ?? 'Playlist',
+        songCount: (p['itemCount'] as num?)?.toInt() ?? 0,
+        coverUrl:
+            (p['customCoverUrl'] as String?) ??
+            (p['thumbnailUrl'] as String?) ??
+            '',
+      );
+    }
+    return null;
+  }
+
+  void _openJumpBackPlaylist(
+    JumpBackPlaylist playlist, {
+    bool autoplay = false,
+  }) {
+    if (playlist.key.startsWith('mixed-')) {
+      _onSidebarTabSelected(
+        'mixed_playlist',
+        extra: {
+          'playlistId': playlist.key.substring(6),
+          if (autoplay) 'autoplay': true,
+        },
+      );
+      return;
+    }
+    _onSidebarTabSelected(
+      'playlist_inspect',
+      extra: {
+        'playlistId': playlist.key,
+        'playlistTitle': playlist.title,
+        if (autoplay) 'autoplay': true,
       },
+    );
+  }
+
+  Widget _buildJumpBackCard() {
+    final key = context.select<PlaybackModel, String?>(
+      (p) => p.lastPlaylistKey,
+    );
+    final playlist = _jumpBackPlaylistFor(key);
+    if (playlist == null) return const SizedBox.shrink();
+    return JumpBackCard(
+      playlist: playlist,
+      onOpen: () => _openJumpBackPlaylist(playlist),
+      onStart: () => _openJumpBackPlaylist(playlist, autoplay: true),
+      onPlayPause: _handlePlayPauseToggle,
     );
   }
 
@@ -1891,7 +2032,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final colorScheme = Theme.of(context).colorScheme;
     final isEmpty = _recentlyPlayedTracks.isEmpty && _myPlaylists.isEmpty;
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        24 + FloatingPlayerInset.of(context),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1910,19 +2056,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Pick up where you left off, or start something new.',
-                      style: TextStyle(
-                        color: colorScheme.onSurfaceVariant,
-                        fontSize: 15,
-                      ),
-                    ),
                   ],
                 ),
               ),
               IconButton(
-                tooltip: 'Refresh',
+                tooltip: '',
                 onPressed: _isLoadingHomeDashboard
                     ? null
                     : () => _loadHomeDashboardData(forceRefresh: true),
@@ -1935,7 +2073,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             _buildHomeSectionTitle('Your Playlists'),
             const PlaylistCardsSkeleton(count: 8),
             const SizedBox(height: 24),
-            _buildHomeSectionTitle('Jump Back In'),
+            _buildHomeSectionTitle('Recently Played'),
             const PlaylistCardsSkeleton(count: 8, height: 210),
           ] else if (_homeDashboardError != null && isEmpty)
             Padding(
@@ -1946,13 +2084,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
             )
           else ...[
-            _buildHomeHeroRow().appear(context),
-            _buildQuickAccessSection().appear(context, index: 1),
+            HomeStatsStrip(
+              stats: _homeWeekStats,
+              onTap: _openJamstats,
+            ).appear(context),
+            _buildJumpBackCard().appear(context, index: 1),
             _buildRecentArtistsSection().appear(context, index: 2),
             if (_recentlyPlayedTracks.isNotEmpty) const SizedBox(height: 24),
-            _buildYourPlaylistsSection().appear(context, index: 3),
+            _buildQuickAccessSection().appear(context, index: 3),
+            _buildYourPlaylistsSection().appear(context, index: 4),
             const SizedBox(height: 24),
-            _buildJumpBackInRow().appear(context, index: 4),
+            _buildJumpBackInRow().appear(context, index: 5),
           ],
         ],
       ),
@@ -2309,12 +2451,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       );
     }
 
-    if (_selectedTab == 'local_files') {
-      return const LocalFilesPage();
+    if (_selectedTab == 'discover') {
+      return DiscoverPage(
+        onPlaySongs: _playSongList,
+        onOpenPlaylist: _openMixedPlaylist,
+      );
+    }
+
+    if (_selectedTab == 'google_drive') {
+      return const GoogleDrivePage();
     }
 
     if (_selectedTab == 'converter') {
-      return const ConverterPage();
+      return ConverterPage(
+        onBack: () => _onSidebarTabSelected('playlists'),
+        onOpenPlaylist: _openMixedPlaylist,
+      );
     }
 
     if (_selectedTab == 'settings') {
@@ -2339,9 +2491,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
     if (_selectedTab == 'mixed_playlist') {
       final playlistId = (_selectedTabExtra?['playlistId'] as String?) ?? '';
+      final autoplay = _selectedTabExtra?.remove('autoplay') == true;
       return MixedPlaylistPage(
         key: ValueKey('mixed-$playlistId'),
         playlistId: playlistId,
+        autoplay: autoplay,
         onBack: () => _onSidebarTabSelected('playlists'),
       );
     }
@@ -2377,6 +2531,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _taskbarRetryTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     unawaited(PresenceService.goOffline());
     _deepLinkSubscription?.cancel();
@@ -2390,6 +2545,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _mediaControls?.dispose();
     }
     _settings.removeListener(_handleSettingsChanged);
+    _pins.removeListener(_handlePinsChanged);
     _youtubeExplode.close();
     _ytmusic?.close();
     _searchController.dispose();
@@ -2456,6 +2612,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     _playback.setDuration(Duration.zero);
     _playback.setCurrentSongPath(null);
     _playback.clearPlaylistQueue();
+    _playback.forgetLastPlaylist();
 
     try {
       await GoogleAuthService.signOut().timeout(const Duration(seconds: 5));
@@ -2486,327 +2643,153 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
-  String _queueTitle(dynamic item) {
-    if (item is Map) {
-      final v = item['songName'] ?? item['title'] ?? item['name'];
-      if (v != null) return v.toString();
-    }
-    return item.toString();
+  void _toggleNowPlayingPanel(NowPlayingTab tab) {
+    setState(() {
+      _nowPlayingTab = _nowPlayingTab == tab ? null : tab;
+    });
   }
 
-  String? _queueSubtitle(dynamic item) {
-    if (item is Map) {
-      final v = item['artistName'] ?? item['artist'] ?? item['author'];
-      if (v != null && v.toString().trim().isNotEmpty) return v.toString();
-    }
-    return null;
-  }
-
-  Future<void> _onQueueItemTap(int index) async {
-    try {
-      final dynamic model = _playback;
-      await model.playQueueIndex(index);
-    } catch (_) {}
-  }
-
-  void _openLyricsSheet(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: colorScheme.inverseSurface,
-      builder: (context) => const LyricsSheet(),
+  Widget _buildNowPlayingPanel() {
+    final tab = _nowPlayingTab;
+    return AnimatedSwitcher(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 260),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => SlideTransition(
+        position: Tween(
+          begin: const Offset(1.1, 0),
+          end: Offset.zero,
+        ).animate(animation),
+        child: child,
+      ),
+      child: tab == null
+          ? const SizedBox.shrink()
+          : NowPlayingPanel(
+              key: const ValueKey('now-playing-panel'),
+              tab: tab,
+              onTabChanged: (next) => setState(() => _nowPlayingTab = next),
+              onClose: () => setState(() => _nowPlayingTab = null),
+            ),
     );
   }
 
-  void _openQueueSheet(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final onSheet = colorScheme.onInverseSurface;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: colorScheme.inverseSurface,
-      builder: (context) {
-        return Consumer<PlaybackModel>(
-          builder: (context, playback, _) {
-            final remote = playback.isRemoteControlling
-                ? playback.remoteSession
-                : null;
-            final queue = remote != null ? remote.queue : playback.queue;
-            final canRemove = remote == null;
-            return SafeArea(
-              child: SizedBox(
-                height: MediaQuery.of(context).size.height * 0.6,
-                child: queue.isEmpty
-                    ? Center(
-                        child: Text(
-                          'Queue is empty',
-                          style: TextStyle(
-                            color: onSheet.withValues(alpha: 0.7),
-                          ),
-                        ),
-                      )
-                    : ListView(
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                            child: Text(
-                              'Now Playing',
-                              style: TextStyle(
-                                color: onSheet,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          Builder(
-                            builder: (context) {
-                              final item = queue.first;
-                              final subtitle = _queueSubtitle(item);
-                              return Material(
-                                type: MaterialType.transparency,
-                                child: ListTile(
-                                  leading: Icon(
-                                    Icons.graphic_eq_rounded,
-                                    color: onSheet.withValues(alpha: 0.7),
-                                  ),
-                                  title: Text(
-                                    _queueTitle(item),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: onSheet),
-                                  ),
-                                  subtitle: subtitle == null
-                                      ? null
-                                      : Text(
-                                          subtitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: onSheet.withValues(
-                                              alpha: 0.7,
-                                            ),
-                                          ),
-                                        ),
-                                ),
-                              );
-                            },
-                          ),
-                          Divider(
-                            color: onSheet.withValues(alpha: 0.12),
-                            height: 1,
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'Up Next',
-                                    style: TextStyle(
-                                      color: onSheet,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                if (canRemove && queue.length > 1)
-                                  TextButton.icon(
-                                    onPressed: () {
-                                      final cleared = List<dynamic>.from(
-                                        playback.queue.skip(1),
-                                      );
-                                      playback.clearUpNextQueue();
-                                      AppFlushbar.undo(
-                                        context,
-                                        'Queue cleared',
-                                        onUndo: () {
-                                          for (final item in cleared) {
-                                            playback.appendToQueue(item);
-                                          }
-                                        },
-                                      );
-                                    },
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: onSheet,
-                                    ),
-                                    icon: const Icon(
-                                      Icons.playlist_remove_rounded,
-                                      size: 18,
-                                    ),
-                                    label: const Text('Clear'),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          if (queue.length <= 1)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                              child: Text(
-                                'No songs up next.',
-                                style: TextStyle(
-                                  color: onSheet.withValues(alpha: 0.7),
-                                ),
-                              ),
-                            )
-                          else if (canRemove)
-                            ReorderableListView.builder(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              buildDefaultDragHandles: false,
-                              itemCount: queue.length - 1,
-                              onReorderItem: (oldIndex, newIndex) {
-                                playback.reorderQueue(
-                                  oldIndex + 1,
-                                  newIndex + 1,
-                                );
-                              },
-                              itemBuilder: (context, offset) {
-                                final index = offset + 1;
-                                final item = queue[index];
-                                final subtitle = _queueSubtitle(item);
-                                return Column(
-                                  key: ValueKey('queue-item-$index'),
-                                  children: [
-                                    Material(
-                                      type: MaterialType.transparency,
-                                      child: ListTile(
-                                        leading: Text(
-                                          '$index',
-                                          style: TextStyle(
-                                            color: onSheet.withValues(
-                                              alpha: 0.54,
-                                            ),
-                                          ),
-                                        ),
-                                        title: Text(
-                                          _queueTitle(item),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(color: onSheet),
-                                        ),
-                                        subtitle: subtitle == null
-                                            ? null
-                                            : Text(
-                                                subtitle,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  color: onSheet.withValues(
-                                                    alpha: 0.7,
-                                                  ),
-                                                ),
-                                              ),
-                                        trailing: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            IconButton(
-                                              icon: Icon(
-                                                Icons.close_rounded,
-                                                color: onSheet.withValues(
-                                                  alpha: 0.7,
-                                                ),
-                                              ),
-                                              onPressed: () {
-                                                final removed =
-                                                    index <
-                                                        playback.queue.length
-                                                    ? playback.queue[index]
-                                                    : null;
-                                                playback.removeFromQueue(index);
-                                                if (removed != null) {
-                                                  AppFlushbar.undo(
-                                                    context,
-                                                    'Removed from queue',
-                                                    onUndo: () => playback
-                                                        .addToQueue(removed),
-                                                  );
-                                                }
-                                              },
-                                            ),
-                                            ReorderableDragStartListener(
-                                              index: offset,
-                                              child: Padding(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 4,
-                                                    ),
-                                                child: Icon(
-                                                  Icons.drag_handle_rounded,
-                                                  color: onSheet.withValues(
-                                                    alpha: 0.7,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        onTap: () async {
-                                          Navigator.of(context).pop();
-                                          await _onQueueItemTap(index);
-                                        },
-                                      ),
-                                    ),
-                                    Divider(
-                                      color: onSheet.withValues(alpha: 0.12),
-                                      height: 1,
-                                    ),
-                                  ],
-                                );
-                              },
-                            )
-                          else
-                            ...List.generate(queue.length - 1, (offset) {
-                              final index = offset + 1;
-                              final item = queue[index];
-                              final subtitle = _queueSubtitle(item);
-                              return Column(
-                                children: [
-                                  Material(
-                                    type: MaterialType.transparency,
-                                    child: ListTile(
-                                      leading: Text(
-                                        '$index',
-                                        style: TextStyle(
-                                          color: onSheet.withValues(
-                                            alpha: 0.54,
-                                          ),
-                                        ),
-                                      ),
-                                      title: Text(
-                                        _queueTitle(item),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(color: onSheet),
-                                      ),
-                                      subtitle: subtitle == null
-                                          ? null
-                                          : Text(
-                                              subtitle,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: onSheet.withValues(
-                                                  alpha: 0.7,
-                                                ),
-                                              ),
-                                            ),
-                                      onTap: () async {
-                                        Navigator.of(context).pop();
-                                        await _onQueueItemTap(index);
-                                      },
-                                    ),
-                                  ),
-                                  Divider(
-                                    color: onSheet.withValues(alpha: 0.12),
-                                    height: 1,
-                                  ),
-                                ],
-                              );
-                            }),
-                        ],
-                      ),
-              ),
-            );
-          },
+  static const double _contentPlayerInset =
+      kFloatingPlayerHeight + kFloatingPlayerMargin + 8;
+  static const double _minWidthBesidePanel = 1240;
+
+  Widget _buildFloatingPlayer() {
+    return Consumer<PlaybackModel>(
+      builder: (context, playback, child) {
+        final remote = playback.isRemoteControlling
+            ? playback.remoteSession
+            : null;
+        final remoteTrack = remote?.currentTrack;
+        final artistId = remote != null
+            ? (remoteTrack?['artistId'] as String?)
+            : playback.currentArtistId;
+
+        final songPath = playback.currentSongPath ?? '';
+        final currentVideoId = remote != null
+            ? (remoteTrack?['videoId'] as String?)
+            : (songPath.startsWith('yt:') ? songPath.substring(3) : null);
+
+        final artworkColors = context.select<SettingsProvider, bool>(
+          (s) => s.artworkColors,
+        );
+        final coverUrl = artworkColors && (currentVideoId ?? '').isNotEmpty
+            ? 'https://i.ytimg.com/vi/$currentVideoId/mqdefault.jpg'
+            : null;
+
+        return ArtworkTheme(
+          imageUrl: coverUrl,
+          child: PlaybackInterface(
+            tinted: coverUrl != null,
+            videoId: currentVideoId,
+            artist: remote != null
+                ? (remoteTrack?['artistName'] as String? ?? '')
+                : playback.artistName,
+            songName: remote != null
+                ? (remoteTrack?['songName'] as String? ?? '')
+                : playback.songName,
+            progress: remote?.position ?? playback.progress,
+            isPlaying: remote?.isPlaying ?? playback.isPlaying,
+            isMuted: playback.isMuted,
+            currentSliderValue: remote != null
+                ? (remote.volume * 100).clamp(0, 100).toDouble()
+                : playback.currentSliderValue,
+            onSeek: (duration) => playback.seekTo(duration),
+            onPlayPauseToggle: _handlePlayPauseToggle,
+            isShuffled: remote?.shuffle ?? playback.isShuffled,
+            repeatMode: remote != null
+                ? PlayerRepeatMode.values.firstWhere(
+                    (mode) => mode.name == remote.repeatMode,
+                    orElse: () => PlayerRepeatMode.off,
+                  )
+                : playback.repeatMode,
+            onPrevious: playback.playPrevious,
+            onForward: playback.playNext,
+            onVolumeChange: (value) => playback.applyVolume(value),
+            duration: remote != null
+                ? Duration(
+                    seconds: remoteTrack?['durationSeconds'] as int? ?? 0,
+                  )
+                : playback.duration,
+            onShuffle: playback.toggleShuffle,
+            onUnshuffle: playback.toggleShuffle,
+            onCycleRepeat: playback.cycleRepeatMode,
+            queue: remote != null ? remote.queue : playback.queue,
+            onQueuePressed: () => _toggleNowPlayingPanel(NowPlayingTab.queue),
+            isQueueOpen: _nowPlayingTab == NowPlayingTab.queue,
+            isLyricsOpen: _nowPlayingTab == NowPlayingTab.lyrics,
+            onLyricsPressed:
+                (remote != null ||
+                    (playback.currentYouTubeVideoId ?? '').isEmpty)
+                ? null
+                : () => _toggleNowPlayingPanel(NowPlayingTab.lyrics),
+            onArtistTap: (artistId == null || artistId.isEmpty)
+                ? null
+                : () => _onSidebarTabSelected(
+                    'artist_details',
+                    extra: {
+                      'artistId': artistId,
+                      'artistName': remote != null
+                          ? (remoteTrack?['artistName'] as String? ?? '')
+                          : playback.artistName,
+                      'backTab': _selectedTab,
+                      'backExtra': _selectedTabExtra,
+                    },
+                  ),
+            onSleepTimerPressed: remote != null
+                ? null
+                : () => showSleepTimerDialog(context),
+            onSharePressed:
+                (remote != null ||
+                    (playback.currentYouTubeVideoId ?? '').isEmpty)
+                ? null
+                : () => ShareLinkService.shareSong(
+                    context,
+                    playback.currentYouTubeVideoId!,
+                  ),
+            onSharePlaylistPressed:
+                (remote != null ||
+                    playback.sourcePlaylistId == null ||
+                    playback.isSourcePlaylistPrivate)
+                ? null
+                : () => ShareLinkService.sharePlaylist(
+                    context,
+                    playback.sourcePlaylistId!,
+                  ),
+            hasSleepTimer: playback.hasSleepTimer,
+            sleepTimerEndsAt: playback.sleepTimerEndsAt,
+            remoteDeviceName: remote?.deviceName,
+            playbackModesEnabled: remote == null,
+            repeatCountTotal: remote == null ? playback.repeatCountTotal : null,
+            repeatCountCurrent: playback.repeatCountCurrent,
+            onRepeatCount: playback.repeatCurrentTrack,
+            onCancelRepeatCount: playback.cancelRepeatCount,
+          ),
         );
       },
     );
@@ -2817,110 +2800,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
       backgroundColor: colorScheme.surface,
-      bottomNavigationBar: Consumer<PlaybackModel>(
-        builder: (context, playback, child) {
-          final remote = playback.isRemoteControlling
-              ? playback.remoteSession
-              : null;
-          final remoteTrack = remote?.currentTrack;
-          final artistId = remote != null
-              ? (remoteTrack?['artistId'] as String?)
-              : playback.currentArtistId;
-
-          final songPath = playback.currentSongPath ?? '';
-          final currentVideoId = remote != null
-              ? (remoteTrack?['videoId'] as String?)
-              : (songPath.startsWith('yt:') ? songPath.substring(3) : null);
-
-          final artworkColors = context.select<SettingsProvider, bool>(
-            (s) => s.artworkColors,
-          );
-          final coverUrl = artworkColors && (currentVideoId ?? '').isNotEmpty
-              ? 'https://i.ytimg.com/vi/$currentVideoId/mqdefault.jpg'
-              : null;
-
-          return ArtworkTheme(
-            imageUrl: coverUrl,
-            child: PlaybackInterface(
-              tinted: coverUrl != null,
-              videoId: currentVideoId,
-              artist: remote != null
-                  ? (remoteTrack?['artistName'] as String? ?? '')
-                  : playback.artistName,
-              songName: remote != null
-                  ? (remoteTrack?['songName'] as String? ?? '')
-                  : playback.songName,
-              progress: remote?.position ?? playback.progress,
-              isPlaying: remote?.isPlaying ?? playback.isPlaying,
-              isMuted: playback.isMuted,
-              currentSliderValue: remote != null
-                  ? (remote.volume * 100).clamp(0, 100).toDouble()
-                  : playback.currentSliderValue,
-              onSeek: (duration) => playback.seekTo(duration),
-              onPlayPauseToggle: _handlePlayPauseToggle,
-              isShuffled: remote?.shuffle ?? playback.isShuffled,
-              repeatMode: remote != null
-                  ? PlayerRepeatMode.values.firstWhere(
-                      (mode) => mode.name == remote.repeatMode,
-                      orElse: () => PlayerRepeatMode.off,
-                    )
-                  : playback.repeatMode,
-              onPrevious: playback.playPrevious,
-              onForward: playback.playNext,
-              onVolumeChange: (value) => playback.applyVolume(value),
-              duration: remote != null
-                  ? Duration(
-                      seconds: remoteTrack?['durationSeconds'] as int? ?? 0,
-                    )
-                  : playback.duration,
-              onShuffle: playback.toggleShuffle,
-              onUnshuffle: playback.toggleShuffle,
-              onCycleRepeat: playback.cycleRepeatMode,
-              queue: remote != null ? remote.queue : playback.queue,
-              onQueuePressed: () => _openQueueSheet(context),
-              onLyricsPressed:
-                  (remote != null ||
-                      (playback.currentYouTubeVideoId ?? '').isEmpty)
-                  ? null
-                  : () => _openLyricsSheet(context),
-              onArtistTap: (artistId == null || artistId.isEmpty)
-                  ? null
-                  : () => _onSidebarTabSelected(
-                      'artist_details',
-                      extra: {
-                        'artistId': artistId,
-                        'artistName': remote != null
-                            ? (remoteTrack?['artistName'] as String? ?? '')
-                            : playback.artistName,
-                        'backTab': _selectedTab,
-                        'backExtra': _selectedTabExtra,
-                      },
-                    ),
-              onSleepTimerPressed: remote != null
-                  ? null
-                  : () => showSleepTimerDialog(context),
-              onSharePressed:
-                  (remote != null ||
-                      (playback.currentYouTubeVideoId ?? '').isEmpty)
-                  ? null
-                  : () => ShareLinkService.shareSong(
-                      context,
-                      playback.currentYouTubeVideoId!,
-                    ),
-              onSharePlaylistPressed:
-                  (remote != null ||
-                      playback.sourcePlaylistId == null ||
-                      playback.isSourcePlaylistPrivate)
-                  ? null
-                  : () => ShareLinkService.sharePlaylist(
-                      context,
-                      playback.sourcePlaylistId!,
-                    ),
-              hasSleepTimer: playback.hasSleepTimer,
-            ),
-          );
-        },
-      ),
       body: Focus(
         autofocus: true,
         child: Row(
@@ -2928,7 +2807,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             Align(
               alignment: Alignment.topLeft,
               child: Sidebar(
-                onTabSelected: _onSidebarTabSelected,
+                onTabSelected: (tab) => tab == 'jamstats'
+                    ? _openJamstats()
+                    : _onSidebarTabSelected(tab),
+                pinnedPlaylists: watchPinnedPlaylists(
+                  context,
+                  youtubePlaylists: _myPlaylists,
+                  mixedPlaylists: _homeMixedPlaylists,
+                  coverOverrides: _homeCoverOverrides,
+                  onOpenYoutube: _openYoutubePlaylist,
+                  onOpenMixed: _openMixedPlaylist,
+                ),
                 videoCover: Consumer<DownloadsProvider>(
                   builder: (context, downloads, child) {
                     final isDownloaded = downloads.isDownloaded(
@@ -3009,247 +2898,302 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
             Padding(padding: EdgeInsets.all(10)),
             Expanded(
-              child: Column(
+              child: Stack(
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.all(10),
-                          child: Row(
+                  Positioned.fill(
+                    child: FloatingPlayerInset(
+                      inset: _contentPlayerInset,
+                      child: Column(
+                        children: [
+                          Row(
                             children: [
-                              IconButton(
-                                onPressed: () {
-                                  setState(() {
-                                    _selectedTab = 'home';
-                                  });
-                                },
-                                icon: Icon(
-                                  Icons.home_rounded,
-                                  color: colorScheme.onSurface,
-                                ),
-                              ),
-                              SizedBox(width: 10),
                               Expanded(
-                                child: SizedBox(
-                                  height: 45,
-                                  child: TextField(
-                                    controller: _searchController,
-                                    focusNode: _searchFocusNode,
-                                    textInputAction: TextInputAction.search,
-                                    onSubmitted: (_) => _submitSearch(),
-                                    decoration: InputDecoration(
-                                      hintText:
-                                          'Search songs, artists or albums',
-                                      hintStyle: TextStyle(
-                                        color: colorScheme.onSurface.withValues(
-                                          alpha: 0.78,
-                                        ),
-                                        fontSize: 15,
-                                      ),
-                                      filled: true,
-                                      fillColor: colorScheme.onSurface
-                                          .withValues(alpha: 0.08),
-                                      contentPadding: EdgeInsets.symmetric(
-                                        horizontal: 18,
-                                        vertical: 14,
-                                      ),
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                        borderSide: BorderSide(
+                                child: Padding(
+                                  padding: EdgeInsets.all(10),
+                                  child: Row(
+                                    children: [
+                                      IconButton(
+                                        onPressed: () {
+                                          setState(() {
+                                            _selectedTab = 'home';
+                                          });
+                                        },
+                                        icon: Icon(
+                                          Icons.home_rounded,
                                           color: colorScheme.onSurface,
-                                          width: 1.0,
                                         ),
                                       ),
-                                      enabledBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                        borderSide: BorderSide(
-                                          color: colorScheme.onSurfaceVariant,
-                                          width: 1.0,
-                                        ),
-                                      ),
-                                      suffixIcon: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          ListenableBuilder(
-                                            listenable: _searchFocusNode,
-                                            builder: (context, _) =>
-                                                _searchFocusNode.hasFocus
-                                                ? const SizedBox.shrink()
-                                                : const _SearchKeyHint(),
-                                          ),
-                                          if (_recentSearches.isNotEmpty)
-                                            PopupMenuButton<String>(
-                                              tooltip: '',
-                                              icon: Icon(
-                                                Icons.history_rounded,
-                                                color: colorScheme
-                                                    .onSurfaceVariant,
+                                      SizedBox(width: 10),
+                                      Expanded(
+                                        child: SizedBox(
+                                          height: 45,
+                                          child: TextField(
+                                            controller: _searchController,
+                                            focusNode: _searchFocusNode,
+                                            textInputAction:
+                                                TextInputAction.search,
+                                            onSubmitted: (_) => _submitSearch(),
+                                            decoration: InputDecoration(
+                                              hintText:
+                                                  'Search songs, artists or albums',
+                                              hintStyle: TextStyle(
+                                                color: colorScheme.onSurface
+                                                    .withValues(alpha: 0.78),
+                                                fontSize: 15,
                                               ),
-                                              onSelected: (value) async {
-                                                if (value == '__clear__') {
-                                                  await RecentSearchesPrefs.clear();
-                                                  if (mounted) {
-                                                    setState(
-                                                      () => _recentSearches =
-                                                          const [],
-                                                    );
-                                                  }
-                                                  return;
-                                                }
-                                                _searchController.text = value;
-                                                _searchController.selection =
-                                                    TextSelection.collapsed(
-                                                      offset: value.length,
-                                                    );
-                                                _submitSearch();
-                                              },
-                                              itemBuilder: (context) => [
-                                                for (final item
-                                                    in _recentSearches)
-                                                  PopupMenuItem<String>(
-                                                    value: item,
-                                                    child: Row(
-                                                      children: [
-                                                        const Icon(
-                                                          Icons.history_rounded,
-                                                          size: 18,
-                                                        ),
-                                                        const SizedBox(
-                                                          width: 10,
-                                                        ),
-                                                        Flexible(
+                                              filled: true,
+                                              fillColor: colorScheme.onSurface
+                                                  .withValues(alpha: 0.08),
+                                              contentPadding:
+                                                  EdgeInsets.symmetric(
+                                                    horizontal: 18,
+                                                    vertical: 14,
+                                                  ),
+                                              border: OutlineInputBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                borderSide: BorderSide(
+                                                  color: colorScheme.onSurface,
+                                                  width: 1.0,
+                                                ),
+                                              ),
+                                              enabledBorder: OutlineInputBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                borderSide: BorderSide(
+                                                  color: colorScheme
+                                                      .onSurfaceVariant,
+                                                  width: 1.0,
+                                                ),
+                                              ),
+                                              suffixIcon: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  ListenableBuilder(
+                                                    listenable:
+                                                        _searchFocusNode,
+                                                    builder: (context, _) =>
+                                                        _searchFocusNode
+                                                            .hasFocus
+                                                        ? const SizedBox.shrink()
+                                                        : const _SearchKeyHint(),
+                                                  ),
+                                                  if (_recentSearches
+                                                      .isNotEmpty)
+                                                    PopupMenuButton<String>(
+                                                      tooltip: '',
+                                                      icon: Icon(
+                                                        Icons.history_rounded,
+                                                        color: colorScheme
+                                                            .onSurfaceVariant,
+                                                      ),
+                                                      onSelected: (value) async {
+                                                        if (value ==
+                                                            '__clear__') {
+                                                          await RecentSearchesPrefs.clear();
+                                                          if (mounted) {
+                                                            setState(
+                                                              () =>
+                                                                  _recentSearches =
+                                                                      const [],
+                                                            );
+                                                          }
+                                                          return;
+                                                        }
+                                                        _searchController.text =
+                                                            value;
+                                                        _searchController
+                                                                .selection =
+                                                            TextSelection.collapsed(
+                                                              offset:
+                                                                  value.length,
+                                                            );
+                                                        _submitSearch();
+                                                      },
+                                                      itemBuilder: (context) => [
+                                                        for (final item
+                                                            in _recentSearches)
+                                                          AppMenuItem<String>(
+                                                            value: item,
+                                                            child: Row(
+                                                              children: [
+                                                                const Icon(
+                                                                  Icons
+                                                                      .history_rounded,
+                                                                  size: 18,
+                                                                ),
+                                                                const SizedBox(
+                                                                  width: 10,
+                                                                ),
+                                                                Flexible(
+                                                                  child: Text(
+                                                                    item,
+                                                                    overflow:
+                                                                        TextOverflow
+                                                                            .ellipsis,
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                        const PopupMenuDivider(),
+                                                        const AppMenuItem<
+                                                          String
+                                                        >(
+                                                          value: '__clear__',
                                                           child: Text(
-                                                            item,
-                                                            overflow:
-                                                                TextOverflow
-                                                                    .ellipsis,
+                                                            'Clear history',
                                                           ),
                                                         ),
                                                       ],
                                                     ),
+                                                  IconButton(
+                                                    icon: Icon(
+                                                      Icons.search_rounded,
+                                                      color:
+                                                          colorScheme.onSurface,
+                                                    ),
+                                                    onPressed: _submitSearch,
                                                   ),
-                                                const PopupMenuDivider(),
-                                                const PopupMenuItem<String>(
-                                                  value: '__clear__',
-                                                  child: Text('Clear history'),
-                                                ),
-                                              ],
+                                                ],
+                                              ),
                                             ),
-                                          IconButton(
-                                            icon: Icon(
-                                              Icons.search_rounded,
-                                              color: colorScheme.onSurface,
-                                            ),
-                                            onPressed: _submitSearch,
                                           ),
-                                        ],
+                                        ),
                                       ),
-                                    ),
+                                      SizedBox(width: 10),
+                                      IconButton(
+                                        onPressed: () {
+                                          setState(() {
+                                            _selectedTab = 'settings';
+                                          });
+                                        },
+                                        icon: Icon(
+                                          Icons.settings_rounded,
+                                          color: colorScheme.onSurface,
+                                        ),
+                                      ),
+                                      SizedBox(width: 10),
+                                      Consumer<FriendsProvider>(
+                                        builder: (context, friendsProvider, _) {
+                                          final icon = Icon(
+                                            Icons.people_alt_rounded,
+                                            color: colorScheme.onSurface,
+                                          );
+                                          return IconButton(
+                                            onPressed: () => setState(() {
+                                              _selectedTab = 'friends';
+                                            }),
+                                            icon:
+                                                friendsProvider
+                                                    .received
+                                                    .isNotEmpty
+                                                ? Badge(child: icon)
+                                                : icon,
+                                          );
+                                        },
+                                      ),
+                                      SizedBox(width: 10),
+                                      IconButton(
+                                        onPressed: () => setState(() {
+                                          _selectedTab = 'profile';
+                                        }),
+                                        icon: Builder(
+                                          builder: (context) {
+                                            final photoUrl =
+                                                _auth.currentUser?.photoURL;
+                                            final showPhoto =
+                                                photoUrl != null &&
+                                                photoUrl.isNotEmpty &&
+                                                !_avatarLoadFailed;
+                                            return CircleAvatar(
+                                              radius: 20,
+                                              backgroundImage: showPhoto
+                                                  ? CachedImage.provider(
+                                                      photoUrl,
+                                                    )
+                                                  : null,
+                                              onBackgroundImageError: showPhoto
+                                                  ? (error, stackTrace) {
+                                                      if (!mounted) return;
+                                                      setState(
+                                                        () =>
+                                                            _avatarLoadFailed =
+                                                                true,
+                                                      );
+                                                    }
+                                                  : null,
+                                              child: showPhoto
+                                                  ? null
+                                                  : Icon(
+                                                      Icons.person_rounded,
+                                                      color:
+                                                          colorScheme.onSurface,
+                                                    ),
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                      SizedBox(width: 10),
+                                      IconButton(
+                                        onPressed: _logout,
+                                        icon: Icon(
+                                          Icons.logout_rounded,
+                                          color: colorScheme.onSurface,
+                                        ),
+                                      ),
+                                      SizedBox(width: 10),
+                                    ],
                                   ),
                                 ),
                               ),
-                              SizedBox(width: 10),
-                              IconButton(
-                                onPressed: () {
-                                  setState(() {
-                                    _selectedTab = 'settings';
-                                  });
-                                },
-                                icon: Icon(
-                                  Icons.settings_rounded,
-                                  color: colorScheme.onSurface,
-                                ),
-                              ),
-                              SizedBox(width: 10),
-                              Consumer<FriendsProvider>(
-                                builder: (context, friendsProvider, _) {
-                                  final icon = Icon(
-                                    Icons.people_alt_rounded,
-                                    color: colorScheme.onSurface,
-                                  );
-                                  return IconButton(
-                                    onPressed: () => setState(() {
-                                      _selectedTab = 'friends';
-                                    }),
-                                    icon: friendsProvider.received.isNotEmpty
-                                        ? Badge(child: icon)
-                                        : icon,
-                                  );
-                                },
-                              ),
-                              SizedBox(width: 10),
-                              IconButton(
-                                onPressed: () => setState(() {
-                                  _selectedTab = 'profile';
-                                }),
-                                icon: Builder(
-                                  builder: (context) {
-                                    final photoUrl =
-                                        _auth.currentUser?.photoURL;
-                                    final showPhoto =
-                                        photoUrl != null &&
-                                        photoUrl.isNotEmpty &&
-                                        !_avatarLoadFailed;
-                                    return CircleAvatar(
-                                      radius: 20,
-                                      backgroundImage: showPhoto
-                                          ? CachedImage.provider(photoUrl)
-                                          : null,
-                                      onBackgroundImageError: showPhoto
-                                          ? (error, stackTrace) {
-                                              if (!mounted) return;
-                                              setState(
-                                                () => _avatarLoadFailed = true,
-                                              );
-                                            }
-                                          : null,
-                                      child: showPhoto
-                                          ? null
-                                          : Icon(
-                                              Icons.person_rounded,
-                                              color: colorScheme.onSurface,
-                                            ),
-                                    );
-                                  },
-                                ),
-                              ),
-                              SizedBox(width: 10),
-                              IconButton(
-                                onPressed: _logout,
-                                icon: Icon(
-                                  Icons.logout_rounded,
-                                  color: colorScheme.onSurface,
-                                ),
-                              ),
-                              SizedBox(width: 10),
                             ],
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const RemoteSessionBanner(),
-                  const ListenAlongBanner(),
-                  Expanded(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.all(10),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: colorScheme.surfaceContainerLowest,
-                              borderRadius: BorderRadius.all(
-                                Radius.circular(10),
-                              ),
+                          const RemoteSessionBanner(),
+                          const ListenAlongBanner(),
+                          Expanded(
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  right:
+                                      _nowPlayingTab != null &&
+                                          MediaQuery.sizeOf(context).width >=
+                                              _minWidthBesidePanel
+                                      ? kNowPlayingPanelWidth + 10
+                                      : 0,
+                                  child: Padding(
+                                    padding: EdgeInsets.all(10),
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color:
+                                            colorScheme.surfaceContainerLowest,
+                                        borderRadius: BorderRadius.all(
+                                          Radius.circular(10),
+                                        ),
+                                      ),
+                                      child: _buildMainContent(),
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 10,
+                                  right: 10,
+                                  bottom: _contentPlayerInset + 4,
+                                  width: kNowPlayingPanelWidth,
+                                  child: _buildNowPlayingPanel(),
+                                ),
+                              ],
                             ),
-                            width: MediaQuery.of(context).size.width - 260,
-                            child: _buildMainContent(),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
+                  ),
+                  Positioned(
+                    left: 24,
+                    right: 24,
+                    bottom: kFloatingPlayerMargin,
+                    child: _buildFloatingPlayer(),
                   ),
                 ],
               ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:media_kit/media_kit.dart';
+import 'package:phamijam/services/log_service.dart';
 
 class AppPlayerState {
   const AppPlayerState({required this.playing});
@@ -9,7 +10,25 @@ class AppPlayerState {
 }
 
 class AppAudioPlayer {
-  final _player = Player();
+  AppAudioPlayer() {
+    _player.stream.error.listen(
+      (message) => Log.w('audio', 'player error: ${_redactUrls(message)}'),
+    );
+    _player.stream.log.listen((entry) {
+      final text = entry.text.trim();
+      if (text.isEmpty) return;
+      Log.w('mpv', '${entry.prefix}: ${_redactUrls(text)}');
+    });
+  }
+
+  static String _redactUrls(String message) => message.replaceAllMapped(
+    RegExp(r'(https?://[^\s?]+)\?\S*'),
+    (match) => '${match[1]}?<redacted>',
+  );
+
+  final _player = Player(
+    configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn),
+  );
 
   Player get mediaKitPlayer => _player;
 
@@ -32,10 +51,6 @@ class AppAudioPlayer {
 
   Stream<Duration?> get durationStream => _player.stream.duration
       .map((duration) => duration == Duration.zero ? null : duration)
-      .asBroadcastStream();
-
-  Stream<double> get volumeStream => _player.stream.volume
-      .map((volume) => (volume / 100).clamp(0, 1).toDouble())
       .asBroadcastStream();
 
   Stream<bool> get completedStream =>

@@ -9,3 +9,8 @@ String cleanArtistName(String raw) {
 
 String artistKey(String raw) =>
     cleanArtistName(raw).toLowerCase().replaceAll(RegExp(r'[\s\-_.]+'), '');
+
+bool isUnknownArtist(String raw) {
+  final key = artistKey(raw);
+  return key.isEmpty || key == 'unknownartist';
+}

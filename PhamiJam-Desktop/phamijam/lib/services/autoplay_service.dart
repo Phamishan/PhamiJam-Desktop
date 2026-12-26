@@ -15,7 +15,7 @@ class AutoplayService {
       final result = await ytmusic.getWatchPlaylist(
         videoId: seedVideoId,
         radio: true,
-        limit: 25,
+        limit: 1,
       );
       final tracks = result['tracks'];
       if (tracks is! List) return [];

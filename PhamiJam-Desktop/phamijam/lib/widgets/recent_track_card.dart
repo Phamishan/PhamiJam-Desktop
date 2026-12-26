@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phamijam/widgets/app_menu_item.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:phamijam/models/play_event.dart';
 import 'package:phamijam/widgets/scrim_icon_button.dart';
@@ -124,7 +125,7 @@ class _RecentTrackCardState extends State<RecentTrackCard> {
                           onSelected: widget.onMenuSelected,
                           itemBuilder: (context) => [
                             for (final entry in widget.menuEntries)
-                              PopupMenuItem(
+                              AppMenuItem(
                                 value: entry.value,
                                 child: ListTile(
                                   contentPadding: EdgeInsets.zero,

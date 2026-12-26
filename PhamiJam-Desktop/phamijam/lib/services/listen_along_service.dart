@@ -146,7 +146,9 @@ class ListenAlongService {
         position: Duration(milliseconds: data['positionMs'] as int? ?? 0),
         isPlaying: data['isPlaying'] as bool? ?? false,
         updatedAt: updatedAt.toDate(),
-        trimStart: trimStartMs != null ? Duration(milliseconds: trimStartMs) : null,
+        trimStart: trimStartMs != null
+            ? Duration(milliseconds: trimStartMs)
+            : null,
         trimEnd: trimEndMs != null ? Duration(milliseconds: trimEndMs) : null,
       );
     });

@@ -1,8 +1,29 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:phamijam/services/drive_song_names.dart';
 import 'package:phamijam/services/liked_songs_service.dart';
 import 'package:phamijam/services/log_service.dart';
 
 class LikedSongsProvider extends ChangeNotifier {
+  LikedSongsProvider() {
+    DriveSongNames.instance.addListener(_applyDriveSongNames);
+  }
+
+  @override
+  void dispose() {
+    DriveSongNames.instance.removeListener(_applyDriveSongNames);
+    super.dispose();
+  }
+
+  void _applyDriveSongNames() {
+    var changed = false;
+    for (final song in songs) {
+      changed = DriveSongNames.instance.renameSong(song) || changed;
+    }
+    if (changed) notifyListeners();
+  }
+
   bool isLoading = false;
   bool hasLoadedOnce = false;
   List<Map<String, dynamic>> songs = [];
@@ -17,10 +38,22 @@ class LikedSongsProvider extends ChangeNotifier {
 
     try {
       final liked = await LikedSongsService.fetchAll();
+      await DriveSongNames.instance.load();
+      liked.forEach(DriveSongNames.instance.renameSong);
       songs = liked;
       _likedVideoIds
         ..clear()
         ..addAll(liked.map((s) => s['videoId'] as String));
+      unawaited(
+        DriveSongNames.instance.learnArtists(
+          liked.map(
+            (s) => (
+              videoId: '${s['videoId'] ?? ''}',
+              artist: '${s['artist'] ?? ''}',
+            ),
+          ),
+        ),
+      );
     } catch (error) {
       Log.e('library', 'refresh failed', error);
       debugPrint('LikedSongsProvider: refresh failed: $error');

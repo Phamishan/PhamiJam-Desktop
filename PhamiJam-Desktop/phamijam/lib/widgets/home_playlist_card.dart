@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phamijam/widgets/app_menu_item.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:phamijam/components/delete_playlist_dialog.dart';
 import 'package:phamijam/components/edit_playlist_dialog.dart';
@@ -197,7 +198,7 @@ class _HomePlaylistCardState extends State<HomePlaylistCard> {
                           onSelected: _handleMenuSelection,
                           itemBuilder: (context) => [
                             for (final entry in menuEntries)
-                              PopupMenuItem(
+                              AppMenuItem(
                                 value: entry.value,
                                 child: ListTile(
                                   contentPadding: EdgeInsets.zero,

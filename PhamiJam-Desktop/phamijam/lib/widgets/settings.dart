@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:phamijam/widgets/floating_player_inset.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -18,6 +19,7 @@ import 'package:phamijam/providers/theme_provider.dart';
 import 'package:phamijam/services/account_deletion_service.dart';
 import 'package:phamijam/services/download_service.dart';
 import 'package:phamijam/services/drive_folder_service.dart';
+import 'package:phamijam/services/google_drive_auth_service.dart';
 import 'package:phamijam/services/google_drive_service.dart';
 import 'package:phamijam/services/log_service.dart';
 import 'package:phamijam/services/update_service.dart';
@@ -95,6 +97,67 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() => _driveSongCount = songs?.length);
     } catch (_) {}
+  }
+
+  Future<void> _openDriveFolderSettings() async {
+    if (!_hasConnectedDriveFolder) {
+      await _connectDriveFolder();
+      return;
+    }
+    final colorScheme = Theme.of(context).colorScheme;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Google Drive folder'),
+        content: Text(
+          '${_driveSongCount == null ? 'Connected' : 'Connected · $_driveSongCount songs'}\n\n'
+          'Disconnecting removes the folder from PhamiJam on all your '
+          'devices. Your files stay in Google Drive, and you can connect '
+          'again any time.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop('disconnect'),
+            style: TextButton.styleFrom(foregroundColor: colorScheme.error),
+            child: const Text('Disconnect'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop('change'),
+            child: const Text('Change folder'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'change') {
+      await _connectDriveFolder();
+    } else if (choice == 'disconnect') {
+      await _disconnectDriveFolder();
+    }
+  }
+
+  Future<void> _disconnectDriveFolder() async {
+    Log.i('drive', 'disconnecting Drive folder from settings');
+    try {
+      await DriveFolderService.clearFolderId();
+      await GoogleDriveAuthService.signOut();
+    } catch (error) {
+      Log.e('drive', 'disconnecting Drive folder failed', error);
+      if (mounted) {
+        AppFlushbar.error(context, "Couldn't disconnect the folder: $error");
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _hasConnectedDriveFolder = false;
+      _driveSongCount = null;
+    });
+    AppFlushbar.success(context, 'Google Drive folder disconnected.');
   }
 
   Future<void> _connectDriveFolder() async {
@@ -857,7 +920,7 @@ class _SettingsPageState extends State<SettingsPage> {
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: _connectDriveFolder,
+        onTap: _openDriveFolderSettings,
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(
@@ -1632,7 +1695,10 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.all(12),
-      child: SingleChildScrollView(child: _buildSettingsContent()),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.only(bottom: FloatingPlayerInset.of(context)),
+        child: _buildSettingsContent(),
+      ),
     );
   }
 }
